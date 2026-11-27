@@ -90,11 +90,39 @@ async def reachable(url: str, timeout_s: float) -> bool:
     return True
 
 
+class WhisperSegment(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    no_speech_prob: float | None = None
+    avg_logprob: float | None = None
+
+
 class WhisperResponse(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     text: str
     language: str | None = None
+    segments: list[WhisperSegment] = []
+
+    @property
+    def no_speech_prob(self) -> float | None:
+        """The highest segment value: the clip is likely silence (ADR-0012)."""
+        values = [
+            segment.no_speech_prob
+            for segment in self.segments
+            if segment.no_speech_prob is not None
+        ]
+        return max(values) if values else None
+
+    @property
+    def avg_logprob(self) -> float | None:
+        """The lowest segment value: the least likely words (ADR-0012)."""
+        values = [
+            segment.avg_logprob
+            for segment in self.segments
+            if segment.avg_logprob is not None
+        ]
+        return min(values) if values else None
 
 
 class ChatMessage(BaseModel):

@@ -83,6 +83,28 @@ def test_settings_merge_overrides_the_host_section(bench_root):
     assert manifest.prompt_sha256
 
 
+def test_a_bench_setup_sets_the_speech_knobs(bench_root):
+    """ADR-0012: the three knobs reach the speech section and its fingerprint."""
+    ambient = {"no_speech_max": 0.6, "logprob_min": -1.0, "prompt_min_s": 5}
+    setup = write_setup(
+        bench_root,
+        asr={"model": "ggml-large-v3-turbo", "settings": {"ambient": ambient}},
+    )
+    manifest = setups.manifest(setup, setups.paths.roots())
+    assert manifest.settings["ambient"] == ambient
+
+    other = write_setup(
+        bench_root,
+        asr={
+            "model": "ggml-large-v3-turbo",
+            "settings": {"ambient": {**ambient, "prompt_min_s": 8}},
+        },
+    )
+    assert setups.manifest(other, setups.paths.roots()).fingerprint != (
+        manifest.fingerprint
+    )
+
+
 def test_public_url_is_refused():
     with pytest.raises(ValidationError, match="localhost or the tailnet"):
         setups.Setup.model_validate(

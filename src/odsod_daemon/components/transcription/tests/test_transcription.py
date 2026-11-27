@@ -40,8 +40,19 @@ def test_order_and_fields():
     assert pending(rows, [{"input": "dictation"}]) == rows[:1]
     assert glossary_tail(["first", "middle", "last"], 12) == "middle, last"
     assert glossary_tail(["last"], 0) == ""
-    assert fields(True, Speech(), ["Silero"])["language"] == "en"
-    assert "entropy_thold" not in fields(False, Speech(), [])
+    assert fields(True, Speech(), ["Silero"], 10)["language"] == "en"
+    assert "entropy_thold" not in fields(False, Speech(), [], 10)
+
+
+@pytest.mark.parametrize(
+    "prompt_min_s,clip_s,has_prompt",
+    [(None, 1.0, True), (5, 2.0, False), (5, 5.0, True), (5, 10.0, True)],
+)
+def test_ambient_prompt_min_s(prompt_min_s, clip_s, has_prompt):
+    """ADR-0012: an ambient clip shorter than prompt_min_s gets no prompt."""
+    speech = Speech.model_validate({"ambient": {"prompt_min_s": prompt_min_s}})
+    assert ("prompt" in fields(False, speech, ["Silero"], clip_s)) is has_prompt
+    assert "prompt" in fields(True, speech, ["Silero"], clip_s)
 
 
 def test_recorded_languages():
@@ -155,6 +166,66 @@ async def test_recorded_response_and_fallback(temp_root):
         assert result.text
     finally:
         server.close()
+
+
+@pytest.mark.parametrize(
+    "ambient,segments,outcome,gate",
+    [
+        ({}, [{"no_speech_prob": 0.9, "avg_logprob": -1.4}], "ok", None),
+        (
+            {"no_speech_max": 0.6},
+            [{"no_speech_prob": 0.9, "avg_logprob": -1.4}],
+            "ok",
+            None,
+        ),
+        (
+            {"no_speech_max": 0.6, "logprob_min": -3.0},
+            [{"no_speech_prob": 0.9, "avg_logprob": -1.4}],
+            "ok",
+            None,
+        ),
+        (
+            {"no_speech_max": 0.6, "logprob_min": -1.0},
+            [{"no_speech_prob": 0.2, "avg_logprob": -1.4}],
+            "ok",
+            None,
+        ),
+        (
+            {"no_speech_max": 0.6, "logprob_min": -1.0},
+            [{"text": "no fields"}],
+            "ok",
+            None,
+        ),
+        (
+            {"no_speech_max": 0.6, "logprob_min": -1.0},
+            [
+                {"no_speech_prob": 0.2, "avg_logprob": -0.1},
+                {"no_speech_prob": 0.9, "avg_logprob": -1.4},
+            ],
+            "empty",
+            "confidence",
+        ),
+    ],
+)
+async def test_ambient_confidence_gate(
+    temp_root, monkeypatch, ambient, segments, outcome, gate
+):
+    """ADR-0012: above no_speech_max and below logprob_min gives empty, and the
+    heard text stays in dropped for the backtest."""
+    start, end = setup_audio(temp_root)
+
+    async def response(*args, **kwargs):
+        return inference.WhisperResponse(
+            text="and many more.", language="english", segments=segments
+        )
+
+    monkeypatch.setattr(inference.WhisperClient, "transcribe", response)
+    speech = Speech.model_validate({"ambient": ambient})
+    result = await transcribe(utterance(start, end), speech, Host("whisper"), once=True)
+    assert result.outcome == outcome and result.gate == gate
+    if gate == "confidence":
+        assert result.text == "" and result.dropped == "and many more."
+        assert result.no_speech_prob == 0.9 and result.avg_logprob == -1.4
 
 
 async def test_expired_and_dictation_gate(temp_root):

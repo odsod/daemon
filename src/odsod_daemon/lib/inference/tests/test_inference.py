@@ -150,3 +150,36 @@ def test_load_pairs_one_file_per_pair(tmp_path: Path) -> None:
 
 def test_load_pairs_missing_directory(tmp_path: Path) -> None:
     assert inference.load_pairs(tmp_path / "missing") == []
+
+
+@pytest.mark.parametrize(
+    "name,no_speech,logprob",
+    [
+        (
+            "whisper-sv-verbose.json",
+            1.3754713279467978e-07,
+            -0.041559748351573944,
+        ),
+        (
+            "whisper-en-verbose.json",
+            0.00023556509404443204,
+            -0.1219407469034195,
+        ),
+        (
+            "whisper-dictation-verbose.json",
+            1.3754646488450817e-07,
+            -0.19294185936450958,
+        ),
+        ("whisper-silence-json.json", None, None),
+    ],
+)
+def test_whisper_segments_give_confidence_extremes(
+    name: str, no_speech: float | None, logprob: float | None
+) -> None:
+    """The reply keeps the highest no-speech and the lowest logprob (ADR-0012)."""
+    record = json.loads(
+        (Path(inference.__file__).parent / "testdata" / name).read_text()
+    )
+    response = inference.WhisperResponse.model_validate(record["response"]["json"])
+    assert response.no_speech_prob == no_speech
+    assert response.avg_logprob == logprob

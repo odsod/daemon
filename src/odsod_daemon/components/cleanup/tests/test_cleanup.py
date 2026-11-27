@@ -30,6 +30,14 @@ def asr(channel="sys", text="How many people live here?", outcome="ok", ident="t
     [
         ("THANKS for watching!", True),
         ("He said thanks for watching the children", False),
+        ("Thank you for watching!", True),
+        ("Tack för att ni har tittat på den här videon!", True),
+        ("and many more.", True),
+        ("And so on!", True),
+        ("och så vidare", True),
+        ("and the rest of the team", True),
+        ("and", True),
+        ("and many more people came in", False),
     ],
 )
 def test_phantoms(text, expected):

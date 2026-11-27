@@ -39,6 +39,17 @@ def available(state, channel, start, end) -> bool:
     return True
 
 
+def dropped_by_confidence(result: AsrRecord, speech: Speech) -> bool:
+    """Both ambient thresholds set and the reply fails both (ADR-0012)."""
+    maximum = speech.ambient.no_speech_max
+    minimum = speech.ambient.logprob_min
+    if maximum is None or minimum is None:
+        return False
+    if result.no_speech_prob is None or result.avg_logprob is None:
+        return False
+    return result.no_speech_prob > maximum and result.avg_logprob < minimum
+
+
 async def transcribe(
     record: dict,
     speech: Speech,
@@ -49,9 +60,10 @@ async def transcribe(
 ) -> AsrRecord:
     roots = paths.roots()
     dic = record["channel"] == "dic"
+    start, end = clock.parse_iso(record["start"]), clock.parse_iso(record["end"])
     common = config.load_common()
     url = common.inference.dictation() if dic else common.inference.whisper_url
-    request_fields = fields(dic, speech, glossary())
+    request_fields = fields(dic, speech, glossary(), (end - start).total_seconds())
     setup = {
         "url": url,
         "fields": request_fields,
@@ -70,7 +82,6 @@ async def transcribe(
         start=record["start"],
         end=record["end"],
     )
-    start, end = clock.parse_iso(record["start"]), clock.parse_iso(record["end"])
     channel = "mic" if dic else record["channel"]
     if not available(roots.state, channel, start, end):
         result.outcome = "expired"
@@ -121,10 +132,16 @@ async def transcribe(
             result.attempts += attempts
         result.text = response.text.strip()
         result.language = code(response.language)
+        result.no_speech_prob = response.no_speech_prob
+        result.avg_logprob = response.avg_logprob
         result.setup = fingerprint(
             {**setup, "model": (response.model_extra or {}).get("model", "whisper")}
         )
         result.outcome = "ok" if result.text else "empty"
+        if not dic and dropped_by_confidence(result, speech):
+            result.outcome = "empty"
+            result.gate = "confidence"
+            result.dropped, result.text = result.text, ""
     except InputFailed as error:
         result.outcome, result.error, result.attempts = (
             "failed",
