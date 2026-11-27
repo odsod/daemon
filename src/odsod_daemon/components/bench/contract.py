@@ -94,7 +94,7 @@ class ReportRow(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    measure: Literal["wer", "glossary", "latency"]
+    measure: Literal["wer", "glossary", "latency", "phantom", "lost"]
     group: str
     setup: str
     fingerprint: str
@@ -105,5 +105,6 @@ class ReportRow(BaseModel):
     unit: Literal["%", "ms"]
     target: float | None
     criterion: str
+    state: Literal["accepted", "draft"] = "accepted"
     label: str = ""
     detail: dict[str, float] = {}

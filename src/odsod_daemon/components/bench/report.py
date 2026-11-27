@@ -19,7 +19,7 @@ from odsod_daemon.lib import glossary, paths
 
 @dataclass(frozen=True)
 class Group:
-    measure: Literal["wer", "glossary", "latency"]
+    measure: Literal["wer", "glossary", "latency", "phantom", "lost"]
     name: str
     kind: str
     channel: str | None
@@ -108,6 +108,46 @@ GROUPS = (
         2000,
         "dictation AC-3",
     ),
+    Group(
+        "phantom",
+        "ambient mic",
+        "ambient",
+        "mic",
+        None,
+        "%",
+        3,
+        "live-transcript AC-19",
+    ),
+    Group(
+        "phantom",
+        "ambient sys",
+        "ambient",
+        "sys",
+        None,
+        "%",
+        3,
+        "live-transcript AC-19",
+    ),
+    Group(
+        "lost",
+        "ambient mic",
+        "ambient",
+        "mic",
+        None,
+        "%",
+        1,
+        "live-transcript AC-19",
+    ),
+    Group(
+        "lost",
+        "ambient sys",
+        "ambient",
+        "sys",
+        None,
+        "%",
+        1,
+        "live-transcript AC-19",
+    ),
 )
 
 
@@ -119,12 +159,17 @@ class Report(BaseModel):
 class Bucket:
     group: Group
     result: BenchResult
+    state: Literal["accepted", "draft"] = "accepted"
     accepted: int = 0
     draft: int = 0
     failed: int = 0
     references: list[str] = field(default_factory=list)
     outputs: list[str] = field(default_factory=list)
     latencies: list[float] = field(default_factory=list)
+
+    @property
+    def counted(self) -> int:
+        return self.accepted if self.state == "accepted" else self.draft
 
 
 def glossary_terms(roots: paths.Roots) -> list[str]:
@@ -142,9 +187,38 @@ def _latency(result: BenchResult, case: BenchCase, roots: paths.Roots) -> int | 
     return live.ready_ms if live.ready_ms is not None else result.latency_ms
 
 
-def rows(roots: paths.Roots, *, setup: str | None = None) -> list[ReportRow]:
-    """One row per measure, group and fingerprint."""
-    buckets: dict[tuple[str, str, str], Bucket] = {}
+def _count(
+    bucket: Bucket,
+    result: BenchResult,
+    reference: str,
+    case: BenchCase,
+    roots: paths.Roots,
+    *,
+    counted: bool,
+) -> None:
+    if result.outcome == "failed":
+        bucket.failed += 1
+        return
+    if not counted:
+        if bucket.state == "accepted":
+            bucket.draft += 1
+        return
+    if bucket.state == "accepted":
+        bucket.accepted += 1
+    else:
+        bucket.draft += 1
+    bucket.references.append(reference)
+    bucket.outputs.append(result.output or "")
+    latency = _latency(result, case, roots)
+    if latency is not None:
+        bucket.latencies.append(float(latency))
+
+
+def rows(
+    roots: paths.Roots, *, setup: str | None = None, drafts: bool = False
+) -> list[ReportRow]:
+    """One row per measure, group, fingerprint and review state."""
+    buckets: dict[tuple[str, str, str, str], Bucket] = {}
     terms = glossary_terms(roots)
     for case in cases.load_cases(roots):
         accepted = cases.is_accepted(roots, case)
@@ -159,19 +233,14 @@ def rows(roots: paths.Roots, *, setup: str | None = None) -> list[ReportRow]:
             for group in GROUPS:
                 if not group.accepts(case):
                     continue
-                key = (group.name, group.measure, result.setup.fingerprint)
+                key = (group.name, group.measure, result.setup.fingerprint, "accepted")
                 bucket = buckets.setdefault(key, Bucket(group, result))
-                if result.outcome == "failed":
-                    bucket.failed += 1
-                elif accepted:
-                    bucket.accepted += 1
-                    bucket.references.append(reference)
-                    bucket.outputs.append(result.output or "")
-                    latency = _latency(result, case, roots)
-                    if latency is not None:
-                        bucket.latencies.append(float(latency))
-                else:
-                    bucket.draft += 1
+                _count(bucket, result, reference, case, roots, counted=accepted)
+                if accepted or not drafts:
+                    continue
+                key = (group.name, group.measure, result.setup.fingerprint, "draft")
+                draft = buckets.setdefault(key, Bucket(group, result, state="draft"))
+                _count(draft, result, reference, case, roots, counted=True)
     return [_row(bucket, terms) for bucket in buckets.values()]
 
 
@@ -189,13 +258,21 @@ def _row(bucket: Bucket, terms: list[str]) -> ReportRow:
         unit=group.unit,
         target=group.target,
         criterion=group.criterion,
+        state=bucket.state,
     )
-    if group.measure == "wer" and bucket.accepted:
+    count = bucket.counted
+    if group.measure == "wer" and count:
         value = score.word_error_rate(bucket.references, bucket.outputs)
         row.score = None if value is None else round(value * 100, 2)
-    elif group.measure == "glossary" and bucket.accepted:
+    elif group.measure == "glossary" and count:
         hits, total = score.glossary_hits(bucket.references, bucket.outputs, terms)
         row.score = None if not total else round(100 * hits / total, 2)
+    elif group.measure == "phantom" and count:
+        value = score.phantom_rate(bucket.references, bucket.outputs)
+        row.score = None if value is None else round(value * 100, 2)
+    elif group.measure == "lost" and count:
+        value = score.lost_rate(bucket.references, bucket.outputs)
+        row.score = None if value is None else round(value * 100, 2)
     elif group.measure == "latency" and bucket.latencies:
         row.label = "text-ready, partial" if manifest.name == "live" else "request time"
         p50 = score.percentile(bucket.latencies, 0.5)
@@ -208,8 +285,8 @@ def _row(bucket: Bucket, terms: list[str]) -> ReportRow:
     return row
 
 
-def sort_key(row: ReportRow) -> tuple[str, str, str, str]:
-    return (row.measure, row.group, row.setup, row.fingerprint)
+def sort_key(row: ReportRow) -> tuple[str, str, str, str, str]:
+    return (row.measure, row.group, row.setup, row.fingerprint, row.state)
 
 
 def render(rows: list[ReportRow]) -> str:
@@ -228,9 +305,13 @@ def render(rows: list[ReportRow]) -> str:
             line += " p95 " + f"{row.detail.get('p95', 0.0):g}"
         if row.label:
             line += f" {row.label}"
+        if row.state == "draft":
+            line += " draft"
         lines.append(line)
     return "\n".join(lines)
 
 
-def report(roots: paths.Roots, *, setup: str | None = None) -> Report:
-    return Report(rows=sorted(rows(roots, setup=setup), key=sort_key))
+def report(
+    roots: paths.Roots, *, setup: str | None = None, drafts: bool = False
+) -> Report:
+    return Report(rows=sorted(rows(roots, setup=setup, drafts=drafts), key=sort_key))

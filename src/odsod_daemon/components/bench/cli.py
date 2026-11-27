@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -32,8 +34,14 @@ class CaseList(BaseModel):
     cases: list[CaseLine] = Field(default_factory=list)
 
 
+class CaseSkip(BaseModel):
+    source_id: str
+    reason: str
+
+
 class CasesResult(BaseModel):
     written: list[str] = Field(default_factory=list)
+    skipped: list[CaseSkip] = Field(default_factory=list)
 
 
 class DeleteResult(BaseModel):
@@ -88,6 +96,18 @@ def _line(roots: paths.Roots, case: BenchCase) -> CaseLine:
     )
 
 
+def _sources(path: Path) -> list[cases.Source]:
+    found: list[cases.Source] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            found.append(cases.Source.model_validate(json.loads(line)))
+        except (ValueError, ValidationError) as error:
+            raise ValueError(f"{path}:{number}: {error}") from error
+    return found
+
+
 @app.callback()
 def _check_extra() -> None:
     _require_extra()
@@ -98,6 +118,7 @@ def cases_command(
     ambient: int | None = typer.Option(None, "--ambient", help="Cases per stratum."),
     dictation: int | None = typer.Option(None, "--dictation"),
     interactions: int | None = typer.Option(None, "--interactions"),
+    from_file: str | None = typer.Option(None, "--from", help="Sources JSONL."),
     as_json: bool = typer.Option(False, "--json", help="Print one JSON document."),
 ) -> None:
     """Build new cases from the stored audio and text."""
@@ -111,21 +132,37 @@ def cases_command(
     ):
         if value is not None and value < 0:
             raise typer.BadParameter("must not be negative", param_hint=name)
-    written = cases.top_up(
-        roots,
-        targets,
-        seed=targets.seed,
-        ambient=ambient,
-        dictation=dictation,
-        interactions=interactions,
+    skipped: list[cases.Skip] = []
+    if from_file is not None:
+        try:
+            written, skipped = cases.from_sources(roots, _sources(Path(from_file)))
+        except (KeyError, OSError, ValueError) as error:
+            typer.echo(error.args[0], err=True)
+            raise typer.Exit(1) from error
+    else:
+        written = cases.top_up(
+            roots,
+            targets,
+            seed=targets.seed,
+            ambient=ambient,
+            dictation=dictation,
+            interactions=interactions,
+        )
+    result = CasesResult(
+        written=written,
+        skipped=[
+            CaseSkip(source_id=skip.source_id, reason=skip.reason) for skip in skipped
+        ],
     )
-    result = CasesResult(written=written)
     cli.emit(
         result,
         as_json=as_json,
         text=lambda value: (
             f"wrote {len(value.written)} cases"
             + (": " + ", ".join(value.written) if value.written else "")
+            + "".join(
+                f"\nskipped {skip.source_id}: {skip.reason}" for skip in value.skipped
+            )
         ),
     )
 
@@ -254,12 +291,13 @@ def run_command(
 @app.command("report")
 def report_command(
     setup: str | None = typer.Option(None, "--setup"),
+    drafts: bool = typer.Option(False, "--drafts", help="Score drafts in own rows."),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Score the saved results per measure, group and setup."""
     from odsod_daemon.components.bench import report
 
-    result = report.report(paths.roots(), setup=setup)
+    result = report.report(paths.roots(), setup=setup, drafts=drafts)
     cli.emit(
         result,
         as_json=as_json,

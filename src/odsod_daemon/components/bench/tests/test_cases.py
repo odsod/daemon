@@ -7,10 +7,11 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from odsod_daemon.components.bench import cases, sandbox, setups
+from odsod_daemon.components.bench import cases, runner, sandbox, setups
 from odsod_daemon.components.bench.cli import app
 from odsod_daemon.components.bench.contract import Live
 from odsod_daemon.components.bench.tests.conftest import (
+    DATA,
     add_asr,
     add_interaction,
     add_text,
@@ -18,7 +19,7 @@ from odsod_daemon.components.bench.tests.conftest import (
     config,
     write_audio,
 )
-from odsod_daemon.lib import audio, clock, paths
+from odsod_daemon.lib import audio, clock, paths, streams
 
 BENCH = {
     "cases": {
@@ -54,6 +55,125 @@ def case_source(
 
 def make_targets(**overrides) -> setups.CaseTargets:
     return setups.CaseTargets.model_validate({**BENCH["cases"], **overrides})
+
+
+def source_clip(state: Path, *, text: str = "Ett test.", hours_ago: int = 2) -> str:
+    """Write an ambient clip, its utterance and its text record in a state root."""
+    base = audio.hour_start(clock.utc_now()) - timedelta(hours=hours_ago)
+    with wave.open(str(DATA / "sv-udhr-article1.wav")) as handle:
+        pcm = handle.readframes(handle.getnframes())
+    path = audio.hour_file(state, "mic", base)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(pcm)
+    end = base + timedelta(seconds=len(pcm) / audio.BYTES_PER_SECOND)
+    ident = f"mic-{clock.iso(base)}-{hours_ago}"
+    record = {
+        "ts": clock.iso(end),
+        "kind": "utterance",
+        "id": ident,
+        "channel": "mic",
+        "start": clock.iso(base),
+        "end": clock.iso(end),
+    }
+    streams.append(streams.day_path(state / "utterances/ambient", base.date()), record)
+    streams.append(
+        streams.day_path(state / "text", base.date()),
+        {
+            **record,
+            "kind": "text",
+            "input": ident,
+            "outcome": "ok" if text else "empty",
+            "text": text,
+            "language": "sv",
+            "raw": False,
+            "setup": "asr-setup",
+            "ms": 100,
+        },
+    )
+    return ident
+
+
+def test_cases_from_a_file_write_the_chosen_sources(bench_root, tmp_path):
+    """ADR-0019: a chosen source gives a case; a given reference replaces the
+    draft and `""` means no speech."""
+    config(bench_root, {"bench": BENCH})
+    roots = paths.roots()
+    speech = source_clip(bench_root / "state", hours_ago=2)
+    silent = source_clip(bench_root / "state", text="", hours_ago=3)
+    remote = source_clip(bench_root / "state/hosts/box", text="Fjärrtext.", hours_ago=4)
+    listing = tmp_path / "ids.jsonl"
+    listing.write_text(
+        "\n".join(
+            json.dumps(line)
+            for line in (
+                {"source_id": speech, "reference": "Rätt text.\n"},
+                {"source_id": silent, "reference": ""},
+                {"source_id": remote, "host": "box"},
+                {"source_id": speech},
+            )
+        )
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["cases", "--from", str(listing), "--json"])
+    assert result.exit_code == 0, result.output
+    document = json.loads(result.output)
+    assert document["written"] == [speech, silent, remote]
+    assert document["skipped"] == [{"source_id": speech, "reason": "already-a-case"}]
+    for case_id, expected in (
+        (speech, "Rätt text.\n"),
+        (silent, ""),
+        (remote, "Fjärrtext."),
+    ):
+        directory = cases.case_dir(roots, case_id)
+        assert (directory / "reference.txt").read_text() == expected
+        review = json.loads((directory / "review.json").read_text())
+        assert review["state"] == "draft"
+    assert (cases.case_dir(roots, silent) / "audio.wav").exists()
+    assert (cases.case_dir(roots, remote) / "audio.wav").exists()
+
+
+def test_cases_from_a_file_skip_a_case_without_audio(bench_root, tmp_path):
+    config(bench_root, {"bench": BENCH})
+    ident = source_clip(bench_root / "state", hours_ago=2)
+    for path in (bench_root / "state/audio/mic").glob("*.pcm"):
+        path.unlink()
+    listing = tmp_path / "ids.jsonl"
+    listing.write_text(json.dumps({"source_id": ident}) + "\n")
+
+    result = CliRunner().invoke(app, ["cases", "--from", str(listing), "--json"])
+    assert result.exit_code == 0, result.output
+    document = json.loads(result.output)
+    assert document["written"] == []
+    assert document["skipped"] == [{"source_id": ident, "reason": "audio-gone"}]
+
+
+def test_cases_from_a_file_refuse_an_unknown_id(bench_root, tmp_path):
+    config(bench_root, {"bench": BENCH})
+    listing = tmp_path / "ids.jsonl"
+    listing.write_text(json.dumps({"source_id": "nope"}) + "\n")
+    result = CliRunner().invoke(app, ["cases", "--from", str(listing)])
+    assert result.exit_code == 1
+    assert "unknown source id: nope" in result.output
+
+
+def test_an_empty_reference_is_a_case_to_run(bench_root):
+    """ADR-0019: an empty reference.txt means no speech, not a missing one."""
+    config(bench_root, {"bench": BENCH})
+    roots = paths.roots()
+    ident = source_clip(bench_root / "state", hours_ago=2)
+    cases.top_up(roots, make_targets(ambient_per_language=1), seed=7)
+    (cases.case_dir(roots, ident) / "reference.txt").write_text("")
+
+    class Accepts:
+        def accepts(self, kind: str) -> bool:
+            return True
+
+        def run(self, cases: list, *, isolated: bool = False) -> list:
+            return []
+
+    selected = runner.select(roots, Accepts(), fingerprint="fp")
+    assert [case.id for case in selected] == [ident]
 
 
 def test_cases_fill_each_stratum_at_most_per_hour(bench_root):

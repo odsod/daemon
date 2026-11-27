@@ -8,9 +8,13 @@ import random
 import shutil
 import wave
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
 
 from odsod_daemon.components.bench import setups
 from odsod_daemon.components.bench.contract import (
@@ -26,6 +30,28 @@ from odsod_daemon.lib import audio, clock, documents, paths, streams
 POSTROLL_S = 0.150
 """Dictation adds this after the release (ADR-0013)."""
 DRAFT_BY = "bench"
+INTERACTION_REFERENCE = (
+    "# Reference: decisions and next steps\n\n## Decided\n\n## Next\n"
+)
+
+
+class Source(BaseModel):
+    """One line of the ``bench cases --from`` file (ADR-0019)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_id: str
+    host: str | None = None
+    reference: str | None = None
+
+
+SkipReason = Literal["already-a-case", "audio-gone"]
+
+
+@dataclass(frozen=True)
+class Skip:
+    source_id: str
+    reason: SkipReason
 
 
 @dataclass(frozen=True)
@@ -100,6 +126,26 @@ def _asr_records(roots: paths.Roots, source_id: str, start: datetime) -> list[di
     return found
 
 
+def _text_candidate(roots: paths.Roots, record: dict) -> Candidate:
+    begin, end = clock.parse_iso(record["start"]), clock.parse_iso(record["end"])
+    return Candidate(
+        kind="dictation" if record["channel"] == "dic" else "ambient",
+        source_id=record["input"],
+        start=begin,
+        end=end,
+        channel=record["channel"],
+        language=record.get("language"),
+        text=record.get("text"),
+        raw=bool(record.get("raw")),
+        live=_live(roots, record, _asr_records(roots, record["input"], begin)),
+        ts=record["ts"],
+    )
+
+
+def _audio_channel(candidate: Candidate) -> str:
+    return "mic" if candidate.channel == "dic" else str(candidate.channel)
+
+
 def _text_candidates(
     roots: paths.Roots, targets: setups.CaseTargets
 ) -> list[Candidate]:
@@ -114,36 +160,35 @@ def _text_candidates(
             "dic",
         }:
             continue
-        begin, end = clock.parse_iso(record["start"]), clock.parse_iso(record["end"])
-        seconds = (end - begin).total_seconds()
-        channel = record["channel"]
-        if channel == "dic":
-            kind: CaseKind = "dictation"
-            source_channel = "mic"
-        else:
-            kind = "ambient"
-            source_channel = channel
+        candidate = _text_candidate(roots, record)
+        if candidate.kind == "ambient":
+            seconds = (candidate.end - candidate.start).total_seconds()
             if not targets.min_s <= seconds <= targets.max_s:
                 continue
-            if record.get("language") not in {"sv", "en"}:
+            if candidate.language not in {"sv", "en"}:
                 continue
-        if not available(roots, source_channel, begin, end):
+        if not available(
+            roots,
+            _audio_channel(candidate),
+            candidate.start,
+            candidate.end,
+        ):
             continue
-        picked.append(
-            Candidate(
-                kind=kind,
-                source_id=record["input"],
-                start=begin,
-                end=end,
-                channel=channel,
-                language=record.get("language"),
-                text=record.get("text"),
-                raw=bool(record.get("raw")),
-                live=_live(roots, record, _asr_records(roots, record["input"], begin)),
-                ts=record["ts"],
-            )
-        )
+        picked.append(candidate)
     return picked
+
+
+def _text_record(roots: paths.Roots, source_id: str) -> dict | None:
+    """The last text record of this input id, across the retained days."""
+    found: dict | None = None
+    directory = roots.state / "text"
+    if not directory.is_dir():
+        return None
+    for path in sorted(directory.glob("*.jsonl")):
+        for record in streams.read_day(path):
+            if record.get("input") == source_id:
+                found = record
+    return found
 
 
 def _interaction_candidates(
@@ -285,8 +330,20 @@ def _reference_name(kind: CaseKind) -> str:
     return "reference.md" if kind == "interaction" else "reference.txt"
 
 
-def write_case(roots: paths.Roots, candidate: Candidate) -> Path:
-    """Write one self-contained case directory."""
+def write_case(
+    roots: paths.Roots,
+    candidate: Candidate,
+    *,
+    reference: str | None = None,
+    source: paths.Roots | None = None,
+) -> Path:
+    """Write one self-contained case directory under ``roots``.
+
+    A given ``reference`` replaces the draft. Empty means no speech.
+    ``source`` holds the audio and the live data, when another host root.
+    """
+    if source is None:
+        source = roots
     common = setups.host_config(roots).get("common")
     host = common.get("host", "unknown") if isinstance(common, dict) else "unknown"
     case_id = (
@@ -300,11 +357,11 @@ def write_case(roots: paths.Roots, candidate: Candidate) -> Path:
 
     if candidate.kind == "interaction":
         for channel, name in (("mic", "mic.wav"), ("sys", "sys.wav")):
-            pcm = audio.cut(roots.state, channel, candidate.start, candidate.end)
+            pcm = audio.cut(source.state, channel, candidate.start, candidate.end)
             (directory / name).write_bytes(_wav(pcm))
     else:
         channel = "mic" if candidate.channel == "dic" else str(candidate.channel)
-        pcm = audio.cut(roots.state, channel, candidate.start, candidate.end)
+        pcm = audio.cut(source.state, channel, candidate.start, candidate.end)
         (directory / "audio.wav").write_bytes(_wav(pcm))
 
     documents.write_json(
@@ -323,20 +380,58 @@ def write_case(roots: paths.Roots, candidate: Candidate) -> Path:
         commit=setups.commit(roots),
     )
     documents.write_json(directory / "case.json", case.model_dump(mode="json"))
-    if candidate.kind == "interaction":
-        reference = "# Reference: decisions and next steps\n\n## Decided\n\n## Next\n"
-        document = roots.state / "documents/interactions" / str(candidate.text)
-        if document.exists():
-            documents.write(
-                directory / "document.md", document.read_text(encoding="utf-8")
-            )
-    else:
-        reference = candidate.text or ""
+    if reference is None:
+        if candidate.kind == "interaction":
+            reference = INTERACTION_REFERENCE
+            document = source.state / "documents/interactions" / str(candidate.text)
+            if document.exists():
+                documents.write(
+                    directory / "document.md", document.read_text(encoding="utf-8")
+                )
+        else:
+            reference = candidate.text or ""
     documents.write(directory / _reference_name(candidate.kind), reference)
     review = Review(state="draft", drafted_by=DRAFT_BY)
     documents.write_json(directory / "review.json", review.model_dump(mode="json"))
-    _write_live_result(roots, directory, candidate, created)
+    _write_live_result(source, directory, candidate, created)
     return directory
+
+
+def from_sources(
+    roots: paths.Roots, sources: Iterable[Source]
+) -> tuple[list[str], list[Skip]]:
+    """Write one case per chosen source (ADR-0019 ``bench cases --from``)."""
+    known = {case.source_id for case in load_cases(roots)}
+    written: list[str] = []
+    skipped: list[Skip] = []
+    for item in sources:
+        if item.source_id in known:
+            skipped.append(Skip(item.source_id, "already-a-case"))
+            continue
+        if item.host is None:
+            host_roots = roots
+        else:
+            with paths.host(item.host):
+                host_roots = paths.roots()
+        record = _text_record(host_roots, item.source_id)
+        if record is None or record.get("channel") not in {"mic", "sys", "dic"}:
+            raise KeyError(f"unknown source id: {item.source_id}")
+        candidate = _text_candidate(host_roots, record)
+        if not available(
+            host_roots,
+            _audio_channel(candidate),
+            candidate.start,
+            candidate.end,
+        ):
+            skipped.append(Skip(item.source_id, "audio-gone"))
+            continue
+        known.add(item.source_id)
+        # The case lives in this host's bench root; the audio in the source.
+        directory = write_case(
+            roots, candidate, reference=item.reference, source=host_roots
+        )
+        written.append(directory.name)
+    return written, skipped
 
 
 def top_up(

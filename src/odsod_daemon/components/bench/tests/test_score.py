@@ -1,7 +1,11 @@
+import pytest
+
 from odsod_daemon.components.bench.score import (
     glossary_hits,
+    lost_rate,
     normalize,
     percentile,
+    phantom_rate,
     word_error_rate,
 )
 
@@ -42,3 +46,22 @@ def test_glossary_hits_match_whole_words_only():
         1,
         1,
     )
+
+
+@pytest.mark.parametrize(
+    "references,outputs,phantom,lost",
+    [
+        ([], [], None, None),
+        ([""], [""], 0.0, None),
+        ([""] * 2, ["Tack för att du tittade", "  "], 0.5, None),
+        (["hej"], [""], None, 1.0),
+        (["hej"], ["Hej!"], None, 0.0),
+        (["hej", ""], ["", "And many more."], 1.0, 1.0),
+        (["  \n"], ["text"], 1.0, None),
+    ],
+)
+def test_phantom_and_lost_rates(references, outputs, phantom, lost):
+    """PRD live-transcript AC-19: an empty reference with output is a phantom;
+    a non-empty reference with no output is lost speech."""
+    assert phantom_rate(references, outputs) == phantom
+    assert lost_rate(references, outputs) == lost
