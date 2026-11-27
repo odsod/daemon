@@ -251,12 +251,12 @@ Per channel (`mic`, `sys`) one task reads new audio and runs the cutter.
   endpoint URL, such as `.../v1/audio/transcriptions` on the owner's
   server; `response_format = verbose_json`, `temperature = 0`, no previous-text context):
 
-| Field                            | Ambient                     | Dictation             |
-| -------------------------------- | --------------------------- | --------------------- |
-| `language`                       | `ambient.language` (`auto`) | `en` (owner decision) |
-| `prompt`                         | Glossary tail               | Glossary tail         |
-| `entropy_thold`, `logprob_thold` | Server defaults             | 2.8, −1.25            |
-| Timeout                          | 60 s                        | 8 s                   |
+| Field                            | Ambient                                          | Dictation             |
+| -------------------------------- | ------------------------------------------------ | --------------------- |
+| `language`                       | `ambient.language` (`auto`)                      | `en` (owner decision) |
+| `prompt`                         | Glossary tail; none under `ambient.prompt_min_s` | Glossary tail         |
+| `entropy_thold`, `logprob_thold` | Server defaults                                  | 2.8, −1.25            |
+| Timeout                          | 60 s                                             | 8 s                   |
 
 - **Glossary prompt:** terms joined with `, `, taken from the end of
   `glossary.yaml` until `glossary_prompt_chars` (800, about 200 tokens).
@@ -277,6 +277,18 @@ Per channel (`mic`, `sys`) one task reads new audio and runs the cutter.
   request is sent (`dictation` AC-7). No VAD cuts inside a dictation: cut
   pauses make Whisper decode near-silence and recite the glossary
   (OpenWhispr).
+- **Short-clip prompt** (ambient): a clip shorter than
+  `ambient.prompt_min_s` gets no prompt. On a short near-silent clip,
+  whisper goes on with the comma list of the prompt ("and many more.",
+  "och så vidare."), the largest group of hallucinations on 2026-11-24..27.
+  Null keeps the prompt on every clip. The backtest picks the value.
+- **Confidence gate** (ambient): the `asr` record keeps
+  `no_speech_prob` (the highest of the reply's segments) and
+  `avg_logprob` (the lowest). When `ambient.no_speech_max` and
+  `ambient.logprob_min` are set, and the reply is above the first and
+  below the second, the outcome is `empty` with `gate: "confidence"`. This
+  is the no-speech rule of the original whisper. Null turns it off. The
+  backtest picks the values.
 - **Empty result:** whitespace-only text gives outcome `empty`.
 - **Battery:** while `lib.power.on_mains()` is false and the whisper URL is
   a loopback address, the worker sends no request and work
@@ -314,7 +326,10 @@ The worker tells host faults from input faults:
   `failed` gives a `text` record with the same outcome and empty text.
 - **Filters before the LLM** (no request; outcome `empty`):
   - text that is only a known phantom phrase (`phantoms`, such as "Tack
-    för att du tittade", "Thanks for watching");
+    för att du tittade", "Thank you for watching", "and many more"). The
+    match compares word tokens, so case and punctuation do not count. The
+    default list holds the phrases seen on 2026-11-24..27 with no speech
+    behind them;
   - glossary echo: three or more glossary terms in glossary order, and
     glossary tokens are at least 70% of all tokens (OpenWhispr, Handy).
 - **Fillers, dictation only:** "uh", "um" and "erm" are dropped before the

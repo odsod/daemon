@@ -77,7 +77,9 @@ The 5 min cutoff comes from ADR-0005. Other numbers are targets.
    ends, if all speech of the host had text for at least 1 h in that time.
    _Check: system test._
 2. **AC-2** 5 min of silence, a meeting change or a pin ends an interaction.
-   A meeting profile cutoff wins over the default. _Check: system test._
+   A meeting profile cutoff wins over the default. A silence inside an open
+   meeting ends it only with a meeting profile cutoff (AC-18). _Check:
+   system test._
 3. **AC-3** Each document has the start and end time, the participants and
    the transcript with notes inline. Each line names the owner, a meeting
    participant, or "Others". _Check: system test._
@@ -119,6 +121,10 @@ The 5 min cutoff comes from ADR-0005. Other numbers are targets.
 17. **AC-17** An interaction with at most 3 speech lines and no note gives
     no document. One note or 4 speech lines give a document. _Check:
     system test._
+18. **AC-18** One online meeting with no pin and no meeting profile gives
+    one interaction, also with silences over 5 min and a meeting tab that
+    is lost for less than the end grace. _Check: system test; replay on
+    recorded days._
 
 ## Boundaries
 

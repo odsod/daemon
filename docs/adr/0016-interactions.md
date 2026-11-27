@@ -219,7 +219,11 @@ of the pending window, 14 days).
   - **meeting:** the meeting at `u.start` differs from the open one (a
     start, an end, or another code);
   - **silence:** `u.start` minus the open interaction's last end is at
-    least its cutoff.
+    least its cutoff, and no meeting stays open over the gap. While the
+    same meeting is open at the last end and at `u.start` (with no
+    `meeting-end` between), a silence never closes the interaction: the
+    meeting end does. On 2026-11-24, silences of 311 to 1,187 s split one
+    open call 5 times.
 - With no next utterance, the open interaction closes when coverage of both
   channels passes its last end plus the cutoff, or passes a pin or meeting
   change after its last end. Coverage is segmentation's `covered` end
@@ -232,7 +236,8 @@ of the pending window, 14 days).
   `now`. A crash writes no `stop`, but the next `start` still bounds the
   range, so a crash never holds an interaction open.
 - Cutoff: `meeting_cutoffs[code]` when the meeting has an entry, else
-  `silence_cutoff_s` (300 s). This is the meeting profile, and the only
+  `silence_cutoff_s` (300 s). Inside an open meeting the cutoff applies
+  only to a meeting code that has an entry. This is the meeting profile, and the only
   thing it sets (`interactions` AC-2, PRD "Not planned").
 - `end` is the last utterance end; `end_cause` records the rule.
 - A pin with no utterance before it in the open range does nothing.
