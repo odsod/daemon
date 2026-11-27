@@ -58,6 +58,30 @@ def glossary_hits(
     return hits, total
 
 
+def phantom_rate(references: Sequence[str], outputs: Sequence[str]) -> float | None:
+    """Share of no-speech cases that still give output. None with no such case."""
+    pairs = [
+        (normalize(reference), normalize(output))
+        for reference, output in zip(references, outputs, strict=True)
+        if not normalize(reference)
+    ]
+    if not pairs:
+        return None
+    return sum(1 for _, output in pairs if output) / len(pairs)
+
+
+def lost_rate(references: Sequence[str], outputs: Sequence[str]) -> float | None:
+    """Share of speech cases that give no output. None with no such case."""
+    pairs = [
+        (normalize(reference), normalize(output))
+        for reference, output in zip(references, outputs, strict=True)
+        if normalize(reference)
+    ]
+    if not pairs:
+        return None
+    return sum(1 for _, output in pairs if not output) / len(pairs)
+
+
 def percentile(values: Sequence[float], quantile: float) -> float | None:
     """Nearest-rank percentile. None for an empty sequence."""
     if not values:

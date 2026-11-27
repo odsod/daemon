@@ -211,6 +211,102 @@ def test_live_latency_is_text_ready(bench_root):
     assert latency[0].detail["p95"] == live["ready_ms"]
 
 
+def ambient_clip(root: Path, channel: str, *, hours_ago: int, text: str) -> str:
+    base = audio.hour_start(clock.utc_now()) - timedelta(hours=hours_ago)
+    start, end = write_audio(root, channel, start=base)
+    ident = f"{channel}-{clock.iso(start)}"
+    record = add_utterance(root, ident=ident, channel=channel, start=start, end=end)
+    add_text(root, record, text=text)
+    add_asr(root, record)
+    return ident
+
+
+def test_phantom_and_lost_rows_for_each_ambient_channel(bench_root):
+    """PRD live-transcript AC-19: phantom and lost rows for mic and sys."""
+    config(bench_root, {"bench": BENCH})
+    roots = paths.roots()
+    ids = {}
+    for channel, hour in (("mic", 1), ("sys", 2)):
+        for offset, (text, note) in enumerate(
+            (("Ett test.", "silent"), ("", "lost"), ("Riktig text.", "ok"))
+        ):
+            ids[(channel, note)] = ambient_clip(
+                bench_root, channel, hours_ago=hour + offset, text=text
+            )
+    cases.top_up(
+        roots,
+        setups.CaseTargets.model_validate(
+            {**BENCH["cases"], "ambient_per_language": 3}
+        ),
+        seed=3,
+    )
+    stored = {case.id: case for case in cases.load_cases(roots)}
+    assert len(stored) == 6
+    for channel in ("mic", "sys"):
+        references = {
+            "silent": "",
+            "lost": "Riktig text.\n",
+            "ok": "Riktig text.\n",
+        }
+        for note, value in references.items():
+            ident = ids[(channel, note)]
+            (cases.case_dir(roots, ident) / "reference.txt").write_text(value)
+        cases.accept(roots, [ids[(channel, note)] for note in references], by="owner")
+    add_result(roots, stored[ids[("mic", "silent")]], output="Tack för att du tittade.")
+    add_result(roots, stored[ids[("mic", "lost")]], output="")
+    add_result(roots, stored[ids[("mic", "ok")]], output="Riktig text.")
+    add_result(roots, stored[ids[("sys", "silent")]], output="and so on.")
+    add_result(roots, stored[ids[("sys", "lost")]], output="")
+    add_result(roots, stored[ids[("sys", "ok")]], output="Riktig text.")
+
+    built = report.report(roots)
+    phantom = [row for row in built.rows if row.measure == "phantom"]
+    assert phantom and all(row.target == 3 and row.unit == "%" for row in phantom)
+    assert all(row.criterion == "live-transcript AC-19" for row in phantom)
+    lost = [row for row in built.rows if row.measure == "lost"]
+    assert lost and all(row.target == 1 for row in lost)
+    for channel in ("mic", "sys"):
+        group = f"ambient {channel}"
+        assert next(row.score for row in phantom if row.group == group) == 100.0
+        assert next(row.score for row in lost if row.group == group) == 50.0
+
+
+def test_drafts_score_in_their_own_rows(bench_root):
+    """ADR-0019: `bench report --drafts` scores drafts in rows marked draft."""
+    roots, ids = setup_cases(bench_root)
+    draft = next(c for c in cases.load_cases(roots) if c.id == ids["other"])
+    (cases.case_dir(roots, draft.id) / "reference.txt").write_text("")
+    add_result(roots, draft, name="draft", fingerprint="fp3", output="and so on.")
+
+    accepted_only = report.report(roots)
+    assert all(row.state == "accepted" for row in accepted_only.rows)
+    assert all(
+        row.accepted == 0 for row in accepted_only.rows if row.fingerprint == "fp3"
+    )
+
+    with_drafts = report.report(roots, drafts=True)
+    rows = [
+        row
+        for row in with_drafts.rows
+        if row.fingerprint == "fp3"
+        and row.measure == "phantom"
+        and row.state == "draft"
+    ]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.state == "draft" and row.draft == 1 and row.accepted == 0
+    assert row.score == 100.0 and row.group == f"ambient {draft.channel}"
+    assert "draft" in report.render([row]).split()
+    kept = [
+        row
+        for row in with_drafts.rows
+        if row.fingerprint == "fp1"
+        and row.measure == "phantom"
+        and row.state == "accepted"
+    ]
+    assert len(kept) == 1 and kept[0].accepted == 1
+
+
 def test_report_json_holds_every_text_field(bench_root):
     setup_cases(bench_root)
     runner = CliRunner()
