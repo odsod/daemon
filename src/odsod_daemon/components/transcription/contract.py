@@ -24,5 +24,8 @@ class AsrRecord(BaseModel):
     start: str | None = None
     end: str | None = None
     attempts: int | None = None
-    gate: float | None = None
+    gate: float | str | None = None
+    no_speech_prob: float | None = None
+    avg_logprob: float | None = None
+    dropped: str | None = None
     error: str | None = None

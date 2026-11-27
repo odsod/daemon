@@ -15,13 +15,19 @@ def glossary_tail(glossary: list[str], limit: int) -> str:
     return ", ".join(selected)
 
 
-def fields(dictation: bool, speech: Speech, glossary: list[str]) -> dict[str, str]:
+def fields(
+    dictation: bool, speech: Speech, glossary: list[str], clip_s: float
+) -> dict[str, str]:
     result = {
         "language": "en" if dictation else speech.ambient.language,
         "prompt": glossary_tail(glossary, speech.glossary_prompt_chars),
         "response_format": "verbose_json",
         "temperature": "0",
     }
+    # A short near-silent clip makes whisper recite the prompt (ADR-0012).
+    minimum = speech.ambient.prompt_min_s
+    if not dictation and minimum is not None and clip_s < minimum:
+        del result["prompt"]
     if dictation:
         result.update(
             entropy_thold=str(speech.dictation.entropy_thold),

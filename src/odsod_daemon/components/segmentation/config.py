@@ -43,6 +43,10 @@ class Ambient(BaseModel):
     language: str = "auto"
     languages: list[str] = Field(default_factory=lambda: ["sv", "en"])
     fallback_language: str = "sv"
+    # Off (None) by default; the backtest picks the values (ADR-0012).
+    no_speech_max: float | None = Field(default=None, ge=0, le=1)
+    logprob_min: float | None = None
+    prompt_min_s: float | None = Field(default=None, gt=0)
 
 
 class Dictation(BaseModel):
@@ -80,5 +84,20 @@ class Speech(BaseModel):
     glossary_prompt_chars: int = Field(default=800, ge=0)
     attempts: int = Field(default=3, ge=1)
     phantoms: list[str] = Field(
-        default_factory=lambda: ["Thanks for watching", "Tack för att du tittade"]
+        default_factory=lambda: [
+            "Thanks for watching",
+            "Thank you for watching",
+            "Tack för att du tittade",
+            "Tack för att du tittade på den här videon",
+            "Tack för att ni tittade på den här videon",
+            "Tack för att ni har tittat på den här videon",
+            "and many more",
+            "and many others",
+            "and so on",
+            "and more",
+            "and others",
+            "and",
+            "and the rest of the team",
+            "och så vidare",
+        ]
     )
