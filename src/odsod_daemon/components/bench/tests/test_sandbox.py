@@ -365,3 +365,21 @@ def test_pipeline_cleans_what_transcription_finished(bench_root, monkeypatch):
         ("failed", None, "whisper: host unavailable; work remains pending"),
         ("ok", "Rent.", None),
     ]
+
+
+def test_execute_returns_an_error_line_on_timeout(tmp_path, monkeypatch):
+    """A timeout is a failed run, so finished records are still read back."""
+    import subprocess
+
+    def slow(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+
+    monkeypatch.setattr(sandbox.subprocess, "run", slow)
+    assert sandbox.execute("transcription", tmp_path, timeout_s=5) == (
+        "transcription: timed out after 5 s"
+    )
+
+
+def test_timeout_grows_with_the_cases():
+    assert sandbox.timeout_for(10) == sandbox.COMMAND_TIMEOUT_S
+    assert sandbox.timeout_for(734) == 734 * sandbox.CASE_TIMEOUT_S

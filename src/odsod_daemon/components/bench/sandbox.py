@@ -24,6 +24,8 @@ from odsod_daemon.lib import audio, clock, documents, glossary, paths, streams
 GAP_S = 5
 """Synthetic seconds between two cases (ADR-0019)."""
 COMMAND_TIMEOUT_S = 900
+CASE_TIMEOUT_S = 30
+"""Seconds per case for one ``--once`` run; the inference host is shared."""
 PROMPTS = {"ambient": "cleanup", "dictation": "cleanup-dictation"}
 
 
@@ -47,19 +49,27 @@ def console_script() -> str:
     return found
 
 
+def timeout_for(cases: int) -> float:
+    """The ``--once`` timeout for a sandbox with ``cases`` cases."""
+    return max(COMMAND_TIMEOUT_S, cases * CASE_TIMEOUT_S)
+
+
 def execute(
     target: str, base: Path, *, timeout_s: float = COMMAND_TIMEOUT_S
 ) -> str | None:
     """Run ``odsodctl run <target> --once`` in the sandbox. Error line or None."""
     env = {**os.environ, paths.OVERRIDE: str(base)}
-    completed = subprocess.run(
-        [console_script(), "run", target, "--once"],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=timeout_s,
-        check=False,
-    )
+    try:
+        completed = subprocess.run(
+            [console_script(), "run", target, "--once"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return f"{target}: timed out after {timeout_s:g} s"
     if completed.returncode == 0:
         return None
     lines = [
@@ -274,10 +284,11 @@ def run(
         base = Path(tempfile.mkdtemp(prefix="odsod-bench-"))
         try:
             mapping = build(base, roots, setup, manifest, group)
-            error = execute("transcription", base)
+            timeout_s = timeout_for(len(group))
+            error = execute("transcription", base, timeout_s=timeout_s)
             if setup.kind == "pipeline" and (error is None or _has_asr(base)):
                 # Clean what transcription finished, even if it stopped early.
-                cleanup_error = execute("cleanup", base)
+                cleanup_error = execute("cleanup", base, timeout_s=timeout_s)
                 error = error or cleanup_error
             results = read_back(base, mapping, setup, error)
         finally:
