@@ -83,6 +83,87 @@ def test_boundaries(events, us, cov, capture, expected):
         assert found[0].end == clock.parse_iso(us[0]["end"])
 
 
+@pytest.mark.parametrize(
+    "cutoffs,us,events,cov,expected",
+    [
+        # One online meeting over a 20 min silence gives one interaction.
+        (
+            {},
+            [utterance(), utterance(1200)],
+            [
+                event("meeting-start", -10, platform="meet", code="x"),
+                event("meeting-end", 1205, platform="meet", code="x"),
+            ],
+            1600,
+            ["silence"],
+        ),
+        # A meeting profile cutoff still splits it.
+        (
+            {"x": 600},
+            [utterance(), utterance(1200)],
+            [
+                event("meeting-start", -10, platform="meet", code="x"),
+                event("meeting-end", 1205, platform="meet", code="x"),
+            ],
+            1900,
+            ["silence", "silence"],
+        ),
+        # No meeting: the 300 s default splits it as today.
+        ({}, [utterance(), utterance(1200)], [], 1600, ["silence", "silence"]),
+        ({}, [utterance(), utterance(310)], [], 1000, ["silence", "silence"]),
+        # The trailing close follows the same rule while the meeting holds.
+        (
+            {},
+            [utterance()],
+            [event("meeting-start", -10, platform="meet", code="x")],
+            1000,
+            [],
+        ),
+        (
+            {},
+            [utterance()],
+            [
+                event("meeting-start", -10, platform="meet", code="x"),
+                event("meeting-end", 500, platform="meet", code="x"),
+            ],
+            1000,
+            ["meeting"],
+        ),
+        # A meeting end between the two utterances splits it.
+        (
+            {},
+            [utterance(), utterance(1200)],
+            [
+                event("meeting-start", -10, platform="meet", code="x"),
+                event("meeting-end", 100, platform="meet", code="x"),
+            ],
+            1600,
+            ["meeting", "silence"],
+        ),
+        # An end and a restart of the same code splits it, and the restarted
+        # meeting then holds the next interaction open.
+        (
+            {},
+            [utterance(), utterance(1200)],
+            [
+                event("meeting-start", -10, platform="meet", code="x"),
+                event("meeting-end", 100, platform="meet", code="x"),
+                event("meeting-start", 110, platform="meet", code="x"),
+            ],
+            1600,
+            ["meeting"],
+        ),
+    ],
+)
+def test_interactions_ac18(cutoffs, us, events, cov, expected):
+    """PRD interactions AC-18: a silence does not close an interaction while
+    the same meeting is open at its last end and at the next start, and a
+    meeting profile cutoff still applies as today."""
+    config = InteractionsConfig(meeting_cutoffs=cutoffs)
+    found = detect(us, events, coverage(cov), [], NOW + timedelta(seconds=cov), config)
+    assert [b.end_cause for b in found] == expected
+
+
 def test_profile_and_pin_before_speech():
     events = [event("meeting-start", -1, platform="meet", code="x"), event("pin", -2)]
     assert not detect([utterance()], events, coverage(70), [], NOW, C)
@@ -99,6 +180,7 @@ def test_speakers_and_echo():
         meeting,
         event("speaking", -1, platform="meet", code="x", names=["Owner", "Alice"]),
         event("speaking", 8, platform="meet", code="x", names=["Bob"]),
+        event("meeting-end", 500, platform="meet", code="x"),
     ]
     line = utterance(channel="sys")
     assert speaker(line, meeting, events, C) == "Alice"
@@ -222,8 +304,9 @@ def test_interactions_ac16_meeting_title_names_the_document(temp_root):
     """PRD interactions AC-16: a meeting title gives the title, the heading
     and the file name slug; a name taken by another interaction gets `-2`."""
     meeting = event("meeting-start", -60, platform="meet", code="x", title="Sync")
+    ended = event("meeting-end", 500, platform="meet", code="x")
     one = utterance()
-    b = boundary([one], [meeting])
+    b = boundary([one], [meeting, ended])
     texts = [dict(u, input=u["id"], outcome="ok", text="Hej") for u in [one] * 4]
     roots = paths.roots()
     directory = roots.state / "documents/interactions"
@@ -232,7 +315,7 @@ def test_interactions_ac16_meeting_title_names_the_document(temp_root):
         "---\nid: other\ntype: interaction\nhost: test\nstart: x\nend: x\n"
         "timezone: UTC\n---\n"
     )
-    process(b, texts, [meeting], C, roots, "test", STOCKHOLM)
+    process(b, texts, [meeting, ended], C, roots, "test", STOCKHOLM)
     path = directory / "2026-11-23-1100-test-sync-2.md"
     content = path.read_text()
     assert parse_front_matter(content).title == "Sync"
@@ -351,7 +434,8 @@ def test_meeting_block_keeps_platform_code_and_title_only():
         title="Sync",
         url="https://example.invalid/x",
     )
-    b = boundary([utterance()], [start])
+    ended = event("meeting-end", 500, platform="meet", code="x")
+    b = boundary([utterance()], [start, ended])
     meta = _meta(b, [])
     assert meta.meeting is not None
     assert meta.meeting.model_dump() == {
@@ -378,7 +462,11 @@ def test_first_interaction_of_a_meeting_starts_at_the_meeting_start():
     start = event("meeting-start", 0, platform="meet", code="x", title="Sync")
     first, second = detect(
         [utterance(120), utterance(400)],
-        [start, event("pin", 300)],
+        [
+            start,
+            event("pin", 300),
+            event("meeting-end", 1500, platform="meet", code="x"),
+        ],
         coverage(2000),
         [],
         NOW,

@@ -35,6 +35,18 @@ def key(meeting: Record | None) -> tuple[str, str] | None:
     )
 
 
+def same_meeting_open(events: list[Record], start: datetime, until: datetime) -> bool:
+    """The same meeting is open at ``start`` and at ``until`` (ADR-0016)."""
+    opened = key(meeting_at(events, start))
+    if opened is None or opened != key(meeting_at(events, until)):
+        return False
+    return not any(
+        event["kind"] == "meeting-end" and key(event) == opened
+        for event in events
+        if start < at(event) <= until
+    )
+
+
 @dataclass
 class Boundary:
     id: str
@@ -106,16 +118,28 @@ def detect(
     result = []
     opened: Boundary | None = None
 
-    def cause(boundary: Boundary, until: datetime) -> EndCause:
-        changes = [e for e in events if boundary.start < at(e) <= until]
-        if any(e["kind"] == "pin" for e in changes):
+    def cause(
+        boundary: Boundary, until: datetime, *, trailing: bool = False
+    ) -> EndCause:
+        changes = [
+            event
+            for event in events
+            if (boundary.end < at(event) if trailing else boundary.start < at(event))
+            and at(event) <= until
+        ]
+        if any(event["kind"] == "pin" for event in changes):
             return "pin"
-        if any(e["kind"] in {"meeting-start", "meeting-end"} for e in changes):
+        if any(event["kind"] in {"meeting-start", "meeting-end"} for event in changes):
             return "meeting"
-        cutoff = config.meeting_cutoffs.get(
-            (boundary.meeting or {}).get("code", ""), config.silence_cutoff_s
-        )
-        return "silence" if (until - boundary.end).total_seconds() >= cutoff else None
+        code = (boundary.meeting or {}).get("code", "")
+        cutoff = config.meeting_cutoffs.get(code, config.silence_cutoff_s)
+        if (until - boundary.end).total_seconds() < cutoff:
+            return None
+        # A silence never closes while the same meeting holds the gap open.
+        protected = code and code not in config.meeting_cutoffs
+        if protected and same_meeting_open(events, boundary.end, until):
+            return None
+        return "silence"
 
     for utterance in sorted(utterances, key=lambda u: (u["start"], u["id"])):
         start, end = map(clock.parse_iso, (utterance["start"], utterance["end"]))
@@ -137,11 +161,7 @@ def detect(
         opened.end = max(opened.end, end)
     if opened and horizon >= opened.end:
         # Only events after the last speech can close the trailing range.
-        trailing = [e for e in events if at(e) > opened.end]
-        original = events
-        events = trailing
-        why = cause(opened, horizon)
-        events = original
+        why = cause(opened, horizon, trailing=True)
         if why:
             opened.end_cause = why
             result.append(opened)
