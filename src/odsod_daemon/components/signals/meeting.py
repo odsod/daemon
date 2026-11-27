@@ -1,8 +1,8 @@
 """Meeting state machine. Pure: tab candidates and tile counts in, events out.
 
 A candidate tab becomes a meeting only when its page shows a participant
-tile. A short loss of tiles waits for ``end_grace_s``. A tab that goes away
-or changes its code ends the meeting at once.
+tile. A short loss of tiles, a lost tab or a failed read waits for
+``end_grace_s``. A tab that changes its code ends the meeting at once.
 """
 
 from __future__ import annotations
@@ -51,22 +51,15 @@ class Meeting:
     ) -> list[Event]:
         events: list[Event] = []
         if self._ref is not None:
-            if ref is None:
+            if ref is not None and not same_meeting(ref, self._ref):
                 events.append(End(self._ref, now, "tab-closed"))
                 self._end()
-                return events
-            if not same_meeting(ref, self._ref):
-                events.append(End(self._ref, now, "tab-closed"))
+            elif ref is None or tiles is None or tiles == 0:
+                why = self._missing(now, ref, tiles)
+                if why is None:
+                    return events
+                events.append(End(self._ref, self._missing_at or now, why))
                 self._end()
-            elif tiles is None:
-                return events
-            elif tiles == 0:
-                if self._missing_at is None:
-                    self._missing_at = now
-                if now - self._missing_at >= self._grace:
-                    events.append(End(self._ref, self._missing_at, "left"))
-                    self._end()
-                return events
             else:
                 self._missing_at = None
 
@@ -75,6 +68,16 @@ class Meeting:
             self._missing_at = None
             events.append(Start(ref, now))
         return events
+
+    def _missing(
+        self, now: float, ref: MeetingRef | None, tiles: int | None
+    ) -> Cause | None:
+        """Remember when the tab went missing. None while the grace holds."""
+        if self._missing_at is None:
+            self._missing_at = now
+        if now - self._missing_at < self._grace:
+            return None
+        return "left" if ref is not None and tiles == 0 else "tab-closed"
 
     def _end(self) -> None:
         self._ref = None
