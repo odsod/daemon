@@ -186,6 +186,10 @@ tops the case set up to the targets in config.
 
 - The targets default to `benchmarking` AC-1: 50 ambient cases per
   language, 50 dictation cases and 10 interactions.
+- `bench cases --from <file>` makes cases from chosen sources in place of
+  the random pick: one JSON line per case with `source_id`, `host` (the
+  host root) and an optional `reference`. A given reference replaces the
+  draft; `""` means no speech. It still writes `review.json` as `draft`.
 - An agent then improves each draft: it listens to the audio through a
   speech model of its choice, or reads the document, and edits the
   reference file. It records itself with `bench accept --draft-by <name>`
@@ -357,12 +361,17 @@ Measures in stage 1:
 | `wer`      | dictation, `en`               | Corpus WER                                                           | 5%       | `dictation` AC-6             |
 | `glossary` | ambient and dictation         | Glossary terms in the reference spelled the same in the output, in % | none     | `live-transcript` AC-5       |
 | `latency`  | dictation                     | p50 and p95, ms                                                      | 2,000 ms | `dictation` AC-3             |
+| `phantom`  | ambient, `mic` and `sys`      | Cases with an empty reference that give output, in %                 | 3%       | `live-transcript` AC-19      |
+| `lost`     | ambient, `mic` and `sys`      | Cases with a non-empty reference that give no output, in %           | 1%       | `live-transcript` AC-19      |
 
 - One row per measure, group and fingerprint: setup name, fingerprint,
   accepted case count, draft count, failed count, score, target and
   criterion (`benchmarking` AC-5).
 - Only accepted cases with a matching hash count in the score. Drafts show
-  as a count only (`benchmarking` AC-10).
+  as a count only (`benchmarking` AC-10). `--drafts` also scores drafts,
+  in rows marked `draft`, so agents can tune before the owner accepts.
+- An empty `reference.txt` means "no speech". WER skips these cases; the
+  `phantom` measure uses them.
 - A failed case shows in the failed count and never in the score
   (`benchmarking` AC-9).
 - Rows never merge two fingerprints (`benchmarking` AC-11).

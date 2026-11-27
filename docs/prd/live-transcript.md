@@ -118,6 +118,9 @@ All numbers are proposed targets for the owner to confirm.
     and stops a running transfer in at most 2 s. After resume, no audio of
     the pause is missing on the base. The pause gives no Warning. _Check:
     system test._
+19. **AC-19** On the labelled bench clips, at least 97% of clips with no
+    speech give no line, and at most 1% of clips with speech lose their
+    line. _Check: bench._
 
 ## Boundaries
 

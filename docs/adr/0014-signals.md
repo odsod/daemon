@@ -154,10 +154,15 @@ idle ──(tiles seen in a matching tab)──► active ──(no tiles for en
                                            └──(code changes)──► meeting-end, then meeting-start
 ```
 
-- `end_grace_s` (10 s) stops a reload or a short DOM glitch from splitting
-  a meeting. A tab that goes away ends the meeting at once.
+- `end_grace_s` stops a reload, a short DOM glitch or a missed tab poll
+  from splitting a meeting. A lost tab also waits for the grace. If the
+  same meeting comes back in time, nothing is written. If not, the
+  `meeting-end` has `at` set to when the tab went away. On 2026-11-24, 13
+  of 14 meeting ends were one missed poll, and the meeting started again
+  10 to 15 s later. The backtest picks the value (10 s before). A change of
+  code still ends the meeting at once.
 - `live-transcript` AC-8 allows 30 s from join or leave to the line.
-  Detection takes at most `tab_poll_s` plus `end_grace_s`, so 12 s, plus the
+  Detection takes at most `tab_poll_s` plus `end_grace_s`, plus the
   transcript's own delay.
 
 - Snapshot sequences and DOM strings live in `testdata/discovery/*.json`
