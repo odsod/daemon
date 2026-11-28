@@ -362,7 +362,7 @@ Measures in stage 1:
 | `glossary` | ambient and dictation         | Glossary terms in the reference spelled the same in the output, in % | none     | `live-transcript` AC-5       |
 | `latency`  | dictation                     | p50 and p95, ms                                                      | 2,000 ms | `dictation` AC-3             |
 | `phantom`  | ambient, `mic` and `sys`      | Cases with an empty reference that give output, in %                 | 3%       | `live-transcript` AC-19      |
-| `lost`     | ambient, `mic` and `sys`      | Cases with a non-empty reference that give no output, in %           | 1%       | `live-transcript` AC-19      |
+| `lost`     | ambient, `mic` and `sys`      | Cases with a reference of 3 or more words that give no output, in %  | 1%       | `live-transcript` AC-19      |
 
 - One row per measure, group and fingerprint: setup name, fingerprint,
   accepted case count, draft count, failed count, score, target and

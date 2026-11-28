@@ -66,7 +66,8 @@ async def transcribe(
     request_fields = fields(dic, speech, glossary(), (end - start).total_seconds())
     setup = {
         "url": url,
-        "fields": request_fields,
+        # The config fields, not this clip's: a short clip drops the prompt.
+        "fields": fields(dic, speech, glossary(), float("inf")),
         "speech": speech.model_dump(),
     }
     result = AsrRecord(
@@ -138,7 +139,7 @@ async def transcribe(
             {**setup, "model": (response.model_extra or {}).get("model", "whisper")}
         )
         result.outcome = "ok" if result.text else "empty"
-        if not dic and dropped_by_confidence(result, speech):
+        if not dic and result.text and dropped_by_confidence(result, speech):
             result.outcome = "empty"
             result.gate = "confidence"
             result.dropped, result.text = result.text, ""

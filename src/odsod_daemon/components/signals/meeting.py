@@ -32,7 +32,7 @@ Event = Start | End
 
 
 class Meeting:
-    def __init__(self, *, end_grace_s: float = 10.0) -> None:
+    def __init__(self, *, end_grace_s: float = 20.0) -> None:
         self._grace = end_grace_s
         self._ref: MeetingRef | None = None
         self._missing_at: float | None = None
@@ -58,7 +58,8 @@ class Meeting:
                 why = self._missing(now, ref, tiles)
                 if why is None:
                     return events
-                events.append(End(self._ref, self._missing_at or now, why))
+                at = now if self._missing_at is None else self._missing_at
+                events.append(End(self._ref, at, why))
                 self._end()
             else:
                 self._missing_at = None

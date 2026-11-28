@@ -222,7 +222,9 @@ def rows(
     terms = glossary_terms(roots)
     for case in cases.load_cases(roots):
         accepted = cases.is_accepted(roots, case)
-        reference = cases.reference(roots, case) or ""
+        reference = cases.reference(roots, case)
+        if reference is None:
+            continue
         directory = cases.case_dir(roots, case.id) / "results"
         if not directory.is_dir():
             continue

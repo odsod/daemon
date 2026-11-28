@@ -246,7 +246,7 @@ Meet:
 | ------------------------------------------ | ------------------------------------------------------------------------------------------- | ----------------------- |
 | Chrome not running, or port closed         | Treat as "no meeting". If a meeting was active, end it (`cause: tab-closed`). Log once      | none                    |
 | WebSocket drops                            | Reconnect on the next tab poll. If the tab is gone, end the meeting                         | none                    |
-| `Runtime.evaluate` error or bad JSON       | Skip this poll. After 10 failures in a row, reset discovery for the tab                     | none                    |
+| `Runtime.evaluate` error or bad JSON       | Skip this poll. After 10 failures in a row, reset discovery for the tab. In a meeting, a failed read counts as missing tiles: after `end_grace_s`, the meeting ends with `tab-closed` | none                    |
 | No class confirmed for 5 min in a meeting  | Keep discovery running. Report the fault                                                    | `no-speaking-indicator` |
 | Confirmed class shows no speaker for 5 min | Drop the class, go back to discovery, report the fault                                      | `no-speaking-indicator` |
 | DOM change hides names                     | Tiles without a name are skipped. If no tile has a name, the meeting looks idle: no records | none                    |

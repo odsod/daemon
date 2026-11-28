@@ -459,7 +459,10 @@ Section `speech`:
     "ambient": {
       "language": "auto",
       "languages": ["sv", "en"],
-      "fallback_language": "sv"
+      "fallback_language": "sv",
+      "no_speech_max": 0.6,
+      "logprob_min": -1.0,
+      "prompt_min_s": 3
     },
     "dictation": {
       "presence_threshold": 0.3,
@@ -471,7 +474,7 @@ Section `speech`:
     },
     "glossary_prompt_chars": 800,
     "attempts": 3,
-    "phantoms": ["Thanks for watching", "Tack för att du tittade"]
+    "phantoms": ["Thanks for watching", "and many more", "och så vidare"]
   }
 }
 ```
