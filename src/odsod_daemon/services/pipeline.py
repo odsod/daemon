@@ -7,6 +7,7 @@ satellite runs only its dictation, signals and sync (ADR-0024).
 from __future__ import annotations
 
 from odsod_daemon.components import (
+    calendar,
     cleanup,
     interactions,
     parakeet,
@@ -27,6 +28,7 @@ COMPONENTS = [
     cleanup,
     parakeet,
     signals,
+    calendar,
     transcript,
     interactions,
     publish,
