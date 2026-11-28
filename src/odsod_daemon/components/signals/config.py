@@ -16,7 +16,7 @@ class SignalsConfig(BaseModel):
     start_window_ms: int = Field(default=1500, gt=0)
     stop_grace_ms: int = Field(default=2000, ge=0)
     toggles_required: int = Field(default=3, ge=1)
-    end_grace_s: float = Field(default=10.0, ge=0)
+    end_grace_s: float = Field(default=20.0, ge=0)
     participants_stable_s: float = Field(default=5.0, ge=0)
     no_indicator_after_s: float = Field(default=300.0, gt=0)
 

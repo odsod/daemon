@@ -167,7 +167,7 @@ async def test_meeting_end_clears_the_fault(fake_cdp: Any, temp_root: Path) -> N
     fake_cdp.tabs.clear()
     await signals.tab_tick(start + 302)
     assert faults(temp_root)
-    await signals.tab_tick(start + 313)
+    await signals.tab_tick(start + 323)
     assert faults(temp_root) == []
 
 

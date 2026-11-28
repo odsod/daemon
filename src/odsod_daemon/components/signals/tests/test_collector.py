@@ -170,7 +170,7 @@ async def test_tab_closed_clears_speaking_then_ends(
 
     fake_cdp.tabs.clear()
     await collector.tab_tick(start + 6)
-    await collector.tab_tick(start + 20)
+    await collector.tab_tick(start + 30)
 
     written = records(temp_root)
     assert [record["kind"] for record in written][-2:] == ["speaking", "meeting-end"]

@@ -159,8 +159,9 @@ idle ──(tiles seen in a matching tab)──► active ──(no tiles for en
   same meeting comes back in time, nothing is written. If not, the
   `meeting-end` has `at` set to when the tab went away. On 2026-11-24, 13
   of 14 meeting ends were one missed poll, and the meeting started again
-  10 to 15 s later. The backtest picks the value (10 s before). A change of
-  code still ends the meeting at once.
+  10 to 15 s later. Default 20 s (backtest 2026-11-28: 10 s gave 8
+  interactions for one meeting, 15 s gave 2, 20 s gave 1; 10 s before). A
+  change of code still ends the meeting at once.
 - `live-transcript` AC-8 allows 30 s from join or leave to the line.
   Detection takes at most `tab_poll_s` plus `end_grace_s`, plus the
   transcript's own delay.
@@ -280,7 +281,7 @@ Section `signals`:
     "start_window_ms": 1500,
     "stop_grace_ms": 2000,
     "toggles_required": 3,
-    "end_grace_s": 10,
+    "end_grace_s": 20,
     "participants_stable_s": 5,
     "no_indicator_after_s": 300
   }
