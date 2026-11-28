@@ -154,6 +154,7 @@ def evaluate(snapshot: Snapshot, config: ControlConfig) -> StatusReport:
         ),
         base=snapshot.base,
         last_sync=snapshot.last_sync,
+        calendar=snapshot.calendar or None,
         dev=installed is not None and installed.source == "dev",
         commit=installed.commit if installed else None,
         workspace=installed.workspace if installed else None,

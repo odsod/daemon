@@ -4,13 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
-import threading
-from collections.abc import Iterator
 from datetime import UTC, datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 import pytest
 
@@ -30,62 +26,6 @@ POLL_S = 300
 WORK = CalendarSource(name="work", owner_emails=["owner@example.com"])
 PERSONAL = CalendarSource(name="personal")
 EMPTY = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nEND:VCALENDAR\r\n"
-
-
-class FakeFeed:
-    """Serve iCal files on 127.0.0.1; a status or a redirect fails the fetch."""
-
-    def __init__(self) -> None:
-        self.files: dict[str, bytes] = {
-            "secret.ics": (TESTDATA / "weekly.ics").read_bytes()
-        }
-        self.statuses: dict[str, int] = {}
-        self.redirects: dict[str, str] = {}
-        self.gets = 0
-        outer = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, format: str, *args: object) -> None:
-                pass
-
-            def do_GET(self) -> None:
-                outer.gets += 1
-                name = urlsplit(self.path).path.lstrip("/")
-                target = outer.redirects.get(name)
-                if target is not None:
-                    self.send_response(302)
-                    self.send_header("location", target)
-                    self.send_header("content-length", "0")
-                    self.end_headers()
-                    return
-                data = outer.files.get(name)
-                status = outer.statuses.get(name, 200 if data is not None else 404)
-                self.send_response(status)
-                self.send_header("content-length", str(len(data or b"")))
-                self.end_headers()
-                self.wfile.write(data or b"")
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
-
-    def url(self, name: str = "secret.ics") -> str:
-        port = self.server.server_address[1]
-        return f"http://127.0.0.1:{port}/{name}?token=x"
-
-    def close(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(timeout=5)
-
-
-@pytest.fixture
-def fake_feed() -> Iterator[FakeFeed]:
-    server = FakeFeed()
-    try:
-        yield server
-    finally:
-        server.close()
 
 
 def make(lookup: Lookup, *sources: CalendarSource, **fields: Any) -> Calendar:
@@ -120,7 +60,7 @@ def faults(root: Path) -> list[dict[str, Any]]:
 
 
 async def test_one_poll_writes_the_window_and_a_second_writes_nothing(
-    fake_feed: FakeFeed, temp_root: Path
+    fake_feed: Any, temp_root: Path
 ) -> None:
     service = found(fake_feed.url())
     await service.start(START)
@@ -144,7 +84,7 @@ async def test_one_poll_writes_the_window_and_a_second_writes_nothing(
 
 
 async def test_a_second_source_never_cancels_the_first(
-    fake_feed: FakeFeed, temp_root: Path
+    fake_feed: Any, temp_root: Path
 ) -> None:
     """Each source keeps its own state; a failing one cancels nothing."""
     fake_feed.files["work.ics"] = fake_feed.files["secret.ics"]
@@ -191,7 +131,7 @@ async def test_a_second_source_never_cancels_the_first(
 
 
 async def test_a_restart_rebuilds_the_state_from_the_own_stream(
-    fake_feed: FakeFeed, temp_root: Path
+    fake_feed: Any, temp_root: Path
 ) -> None:
     first = found(fake_feed.url())
     await first.start(START)
@@ -219,7 +159,7 @@ async def test_a_restart_rebuilds_the_state_from_the_own_stream(
 
 
 async def test_a_restart_reads_records_written_before_the_window(
-    fake_feed: FakeFeed, temp_root: Path
+    fake_feed: Any, temp_root: Path
 ) -> None:
     """A record enters the stream up to window_ahead_h before its start."""
     fake_feed.files["secret.ics"] = (TESTDATA / "ahead.ics").read_bytes()
@@ -239,7 +179,7 @@ async def test_a_restart_reads_records_written_before_the_window(
 
 
 async def test_a_removed_occurrence_inside_the_window_is_cancelled(
-    fake_feed: FakeFeed, temp_root: Path
+    fake_feed: Any, temp_root: Path
 ) -> None:
     service = found(fake_feed.url())
     await service.start(START)
@@ -259,7 +199,7 @@ async def test_a_removed_occurrence_inside_the_window_is_cancelled(
 
 
 async def test_an_hour_without_a_fetch_warns_and_a_fetch_clears_it(
-    fake_feed: FakeFeed, temp_root: Path
+    fake_feed: Any, temp_root: Path
 ) -> None:
     fake_feed.statuses["secret.ics"] = 500
     service = found(fake_feed.url())
@@ -289,19 +229,19 @@ async def test_a_changed_reason_updates_the_fault_and_keeps_since(
     await service.start(START)
     await service.poll(START + 3600)
     first = faults(temp_root)[0]
-    assert "KDE Wallet locked" in first["message"]
+    assert first["message"].endswith(": locked")
     assert first["fix"] == "Unlock KDE Wallet."
 
     secret[0] = wallet.Secret("missing")
     await service.poll(START + 3900)
     second = faults(temp_root)[0]
-    assert "secret missing" in second["message"]
+    assert second["message"].endswith(": missing")
     assert "secret-tool store" in second["fix"]
     assert second["since"] == first["since"]
 
 
 async def test_the_fault_survives_a_restart_until_a_fetch(
-    fake_feed: FakeFeed, temp_root: Path
+    fake_feed: Any, temp_root: Path
 ) -> None:
     fake_feed.statuses["secret.ics"] = 503
     broken = found(fake_feed.url())
@@ -322,23 +262,23 @@ async def test_the_fault_survives_a_restart_until_a_fetch(
     [
         (
             wallet.Secret("locked"),
-            "KDE Wallet locked",
+            "locked",
             "Unlock KDE Wallet.",
         ),
         (
             wallet.Secret("missing"),
-            "secret missing",
+            "missing",
             "secret-tool store",
         ),
         (
             wallet.Secret("found", "not a url"),
-            "invalid URL",
+            "bad URL",
             "Store the address again.",
         ),
     ],
 )
 async def test_a_wallet_problem_names_the_reason_and_the_fix(
-    fake_feed: FakeFeed,
+    fake_feed: Any,
     temp_root: Path,
     secret: wallet.Secret,
     reason: str,
@@ -349,14 +289,14 @@ async def test_a_wallet_problem_names_the_reason_and_the_fix(
     await service.poll(START + 7200)
 
     fault = faults(temp_root)[0]
-    assert reason in fault["message"]
+    assert fault["message"].endswith(f": {reason}")
     assert fix in fault["fix"]
     assert fake_feed.gets == 0
     assert records(temp_root) == []
 
 
 async def test_no_log_record_at_debug_holds_the_url(
-    fake_feed: FakeFeed, temp_root: Path, caplog: pytest.LogCaptureFixture
+    fake_feed: Any, temp_root: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """AC-11: the secret address never reaches a log, a record or health."""
     caplog.set_level(logging.DEBUG)
@@ -393,7 +333,7 @@ async def test_no_sources_idles(temp_root: Path) -> None:
     assert not (temp_root / "state" / "events" / "calendar").exists()
 
 
-async def test_once_polls_once_and_returns(fake_feed: FakeFeed) -> None:
+async def test_once_polls_once_and_returns(fake_feed: Any) -> None:
     service = found(fake_feed.url())
     await service.run(once=True)
     assert fake_feed.gets == 1

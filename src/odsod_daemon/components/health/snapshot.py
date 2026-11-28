@@ -6,6 +6,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from odsod_daemon.components.calendar.contract import (
+    STATE_SEPARATOR,
+    CalendarConfig,
+)
 from odsod_daemon.components.health import units
 from odsod_daemon.components.health.backlog import BacklogTracker
 from odsod_daemon.components.health.config import ControlConfig
@@ -53,6 +57,8 @@ class Snapshot:
     last_sync: str | None = None
     install: InstallRecord | None = None
     previous: PreviousCommit | None = None
+    # Each configured calendar source and its state, in config order.
+    calendar: dict[str, str] = field(default_factory=dict)
 
 
 def optional(path):
@@ -72,12 +78,19 @@ async def gather(
 ) -> Snapshot:
     now = now or clock.utc_now()
     settings = settings or config.section("control", ControlConfig, roots=roots)
+    # ADR-0024: a satellite runs no calendar and segments nothing.
+    try:
+        common = config.load_common(roots)
+    except config.ConfigError, ValueError:
+        common = None
+    satellite = common is not None and common.role == "satellite"
     # Like install: a host with no config file runs no server.
     inference = (
         roots.config_file.exists()
         and config.section("inference", Inference, roots=roots).enabled
     )
-    result = Snapshot(now=now, inference=inference)
+    result = Snapshot(now=now, inference=inference, satellite=satellite)
+    result.calendar = calendar_states(roots, satellite=satellite)
     graphical = await source.get("graphical-session.target")
     result.graphical = graphical is not None and graphical.active_state == "active"
     paused = optional(roots.run / "paused")
@@ -110,11 +123,19 @@ async def gather(
                     result.faults.append(
                         Reason(
                             **{k: fault[k] for k in ("code", "since", "fix")},
+                            key=fault.get("key"),
                             message=prefix + fault["message"],
                             service=service,
                             severity=SEVERITY[fault["code"]],
                         )
                     )
+                    if fault["code"] == "calendar-unavailable":
+                        # The fault message ends with the source state.
+                        key = fault.get("key")
+                        if key is not None and key in result.calendar:
+                            result.calendar[key] = fault["message"].rsplit(
+                                STATE_SEPARATOR, 1
+                            )[-1]
         except OSError, ValueError, KeyError, TypeError:
             result.faults.append(
                 Reason(
@@ -125,6 +146,13 @@ async def gather(
                     message=f"Health file of {service} is unreadable.",
                 )
             )
+        else:
+            if service == "pipeline":
+                # The sources stay `unknown` until the pipeline health is read.
+                result.calendar = {
+                    name: "ok" if state == "unknown" else state
+                    for name, state in result.calendar.items()
+                }
     session = result.units.get("session")
     if session is not None and session.active_state == "active":
         try:
@@ -158,16 +186,9 @@ async def gather(
             for channel, start in starts.items()
         }
     if tracker is None:
-        common = config.load_common(roots)
-        tracker = BacklogTracker(roots.state, common.retention_days)
+        loaded = common or config.load_common(roots)
+        tracker = BacklogTracker(roots.state, loaded.retention_days)
         tracker.rebuild(now)
-    # ADR-0024: a satellite segments nothing; the base does its ambient work.
-    try:
-        common = config.load_common(roots)
-    except config.ConfigError, ValueError:
-        common = None
-    satellite = common is not None and common.role == "satellite"
-    result.satellite = satellite
     if common is not None and satellite:
         result.base = common.base
         flag = optional(roots.state / "sync-paused")
@@ -195,3 +216,18 @@ async def gather(
 def timestamp(state: systemd.UnitState | None) -> str:
     seconds = state.state_change_timestamp / 1_000_000 if state else 0
     return clock.iso(datetime.fromtimestamp(seconds, UTC))
+
+
+def calendar_states(roots: paths.Roots, *, satellite: bool) -> dict[str, str]:
+    """The configured calendar sources: `unknown` until the pipeline is read.
+
+    A satellite runs no calendar (ADR-0025), and a bad section never stops
+    status or the tray: both give no line at all.
+    """
+    if satellite or not roots.config_file.exists():
+        return {}
+    try:
+        sources = config.section("calendar", CalendarConfig, roots=roots).sources
+    except config.ConfigError, ValueError:
+        return {}
+    return {source.name: "unknown" for source in sources}

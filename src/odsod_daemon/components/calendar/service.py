@@ -42,8 +42,8 @@ class _Failure:
     fix: str | None = None
 
 
-_PARSE = _Failure("feed does not parse")
-_INVALID = _Failure("invalid URL", "Store the address again.")
+PARSE = _Failure("bad feed")
+INVALID = _Failure("bad URL", "Store the address again.")
 
 
 def fetch(url: str) -> bytes:
@@ -62,7 +62,7 @@ def _host(url: str) -> str:
     return urlsplit(url).hostname or "unknown host"
 
 
-def _invalid(url: str) -> bool:
+def invalid(url: str) -> bool:
     parts = urlsplit(url)
     return parts.scheme not in {"http", "https"} or not parts.hostname
 
@@ -73,20 +73,27 @@ def _span(seconds: float) -> str:
 
 def _secret_failure(source: CalendarSource, secret: wallet.Secret) -> _Failure:
     if secret.state == "locked":
-        return _Failure("KDE Wallet locked", "Unlock KDE Wallet.")
+        return _Failure("locked", "Unlock KDE Wallet.")
     command = (
         f'secret-tool store --label="odsod-daemon calendar {source.name}" '
         f"service {wallet.SERVICE} calendar {source.name}"
     )
-    return _Failure("secret missing", f"Store the address with `{command}`.")
+    return _Failure("missing", f"Store the address with `{command}`.")
+
+
+def fetch_reason(error: Exception) -> str:
+    """The fetch result, as the fault and ``odsodctl calendar check`` show it."""
+    if isinstance(error, httpx.HTTPStatusError):
+        return f"HTTP {error.response.status_code}"
+    if isinstance(error, httpx.TimeoutException):
+        return "timeout"
+    return "unreachable"
 
 
 def _fetch_failure(error: Exception) -> _Failure:
     if isinstance(error, httpx.HTTPStatusError):
-        return _Failure(f"HTTP {error.response.status_code}")
-    if isinstance(error, httpx.TimeoutException):
-        return _Failure("timeout", "Check the network.")
-    return _Failure("network error", "Check the network.")
+        return _Failure(fetch_reason(error))
+    return _Failure(fetch_reason(error), "Check the network.")
 
 
 class Calendar:
@@ -168,13 +175,13 @@ class Calendar:
             self._failed(source, moment, _secret_failure(source, secret))
             return
         url = secret.url
-        if _invalid(url):
-            self._failed(source, moment, _INVALID)
+        if invalid(url):
+            self._failed(source, moment, INVALID)
             return
         try:
             data = await asyncio.to_thread(fetch, url)
         except httpx.InvalidURL:
-            self._failed(source, moment, _INVALID)
+            self._failed(source, moment, INVALID)
             return
         except httpx.HTTPError as error:
             self._failed(source, moment, _fetch_failure(error), url)
@@ -184,7 +191,7 @@ class Calendar:
             found = await asyncio.to_thread(feed.events, data, source, start, end)
         except feed.FeedError as error:
             log.debug("calendar %s: %s", source.name, error)
-            self._failed(source, moment, _PARSE, url)
+            self._failed(source, moment, PARSE, url)
             return
         self._write(source, moment, found, start, end)
 

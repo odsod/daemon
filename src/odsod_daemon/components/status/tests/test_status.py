@@ -9,6 +9,7 @@ from odsod_daemon.components.health.contract import (
     DictationState,
     StatusReport,
 )
+from odsod_daemon.components.status.render import render
 
 
 @pytest.mark.parametrize(
@@ -46,3 +47,28 @@ def test_status_unknown_on_unavailable_manager(fake_control, monkeypatch):
     assert result.exit_code == 3
     assert json.loads(result.stdout)["state"] == "unknown"
     assert "manager unavailable" in result.stdout
+
+
+def test_calendar_line_lists_each_source() -> None:
+    report = StatusReport(
+        state="warning",
+        exit_code=1,
+        backlog=Backlog(count=0, seconds=0),
+        mode="idle",
+        dictation=DictationState(available=True, reason="connected"),
+        ts="now",
+        calendar={"work": "ok", "personal": "locked"},
+    )
+    assert "calendar: work ok, personal locked" in render(report)
+
+
+def test_no_calendar_line_without_sources() -> None:
+    report = StatusReport(
+        state="running",
+        exit_code=0,
+        backlog=Backlog(count=0, seconds=0),
+        mode="idle",
+        dictation=DictationState(available=True, reason="connected"),
+        ts="now",
+    )
+    assert "calendar:" not in render(report)

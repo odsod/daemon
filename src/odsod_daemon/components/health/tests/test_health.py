@@ -403,3 +403,137 @@ async def test_sync_pause_is_a_mark_on_a_satellite(tmp_path: Path, role, paused,
     assert [(r.severity, r.since) for r in marks] == (
         [("mark", OLD)] if sync == "paused" else []
     )
+
+
+async def test_calendar_unavailable_is_a_warning_ac18(tmp_path: Path) -> None:
+    """PRD health-and-control AC-18: a calendar not read for 1 h is Warning.
+
+    The reason names the calendar and the fix, and status lists every
+    configured source with its state.
+    """
+    roots = paths.Roots(tmp_path / "state", tmp_path / "run", tmp_path / "config")
+    documents.write_json(
+        roots.config_file,
+        {
+            "common": {
+                "inference": {
+                    "whisper_url": "http://127.0.0.1:8178/v1/audio/transcriptions",
+                    "llama_url": "http://127.0.0.1:8179/v1/chat/completions",
+                }
+            },
+            "calendar": {"sources": [{"name": "work"}, {"name": "personal"}]},
+        },
+    )
+    source = systemd.FakeUnitStates()
+    for name in ("pipeline", "session", "tray", "keys"):
+        source.set(state(name))
+    source.set(state("capture", "inactive"))
+    documents.write_json(
+        roots.run / "health/pipeline.json",
+        {
+            "service": "pipeline",
+            "ts": OLD,
+            "faults": [
+                {
+                    "code": "calendar-unavailable",
+                    "key": "personal",
+                    "since": OLD,
+                    "message": "calendar `personal`: no fetch for 1 h: locked",
+                    "fix": "Unlock KDE Wallet.",
+                }
+            ],
+        },
+    )
+    snapshot = await gather(roots, source, now=NOW, settings=ControlConfig())
+    report = evaluate(snapshot, ControlConfig())
+
+    assert report.state == "warning"
+    assert report.exit_code == 1
+    reason = next(r for r in report.reasons if r.code == "calendar-unavailable")
+    assert reason.severity == "warning"
+    assert reason.key == "personal"
+    assert reason.fix == "Unlock KDE Wallet."
+    assert report.calendar == {"work": "ok", "personal": "locked"}
+
+
+def calendar_config(*names: str, role: str = "base") -> dict:
+    common = {
+        "inference": {
+            "whisper_url": "http://127.0.0.1:8178/v1/audio/transcriptions",
+            "llama_url": "http://127.0.0.1:8179/v1/chat/completions",
+        },
+        "role": role,
+    }
+    if role == "satellite":
+        common["base"] = "desktop"
+    return {
+        "common": common,
+        "calendar": {"sources": [{"name": name} for name in names]},
+    }
+
+
+def running_units(source: systemd.FakeUnitStates, *down: str) -> None:
+    for name in ("pipeline", "session", "tray", "keys"):
+        source.set(state(name, "inactive" if name in down else "active"))
+    source.set(state("capture", "inactive"))
+
+
+async def test_calendar_status_is_unknown_while_pipeline_is_down(
+    tmp_path: Path,
+) -> None:
+    """ADR-0025: no calendar line claims `ok` without a running pipeline."""
+    roots = paths.Roots(tmp_path / "state", tmp_path / "run", tmp_path / "config")
+    documents.write_json(roots.config_file, calendar_config("work", "personal"))
+    source = systemd.FakeUnitStates()
+    running_units(source, "pipeline")
+
+    snapshot = await gather(roots, source, now=NOW, settings=ControlConfig())
+    report = evaluate(snapshot, ControlConfig())
+
+    assert snapshot.calendar == {"work": "unknown", "personal": "unknown"}
+    assert report.calendar == {"work": "unknown", "personal": "unknown"}
+
+
+async def test_calendar_status_is_unknown_when_its_health_is_unreadable(
+    tmp_path: Path,
+) -> None:
+    roots = paths.Roots(tmp_path / "state", tmp_path / "run", tmp_path / "config")
+    documents.write_json(roots.config_file, calendar_config("work"))
+    source = systemd.FakeUnitStates()
+    running_units(source)
+    documents.write(roots.run / "health/pipeline.json", "broken")
+
+    snapshot = await gather(roots, source, now=NOW, settings=ControlConfig())
+
+    assert [r.code for r in snapshot.faults] == ["health-unreadable"]
+    assert snapshot.calendar == {"work": "unknown"}
+
+
+async def test_a_bad_calendar_section_gives_no_calendar_line(tmp_path: Path) -> None:
+    """ADR-0025: a bad calendar section never stops status or the tray."""
+    roots = paths.Roots(tmp_path / "state", tmp_path / "run", tmp_path / "config")
+    config = calendar_config("BAD NAME")
+    documents.write_json(roots.config_file, config)
+    source = systemd.FakeUnitStates()
+    running_units(source)
+
+    snapshot = await gather(roots, source, now=NOW, settings=ControlConfig())
+    report = evaluate(snapshot, ControlConfig())
+
+    assert snapshot.calendar == {}
+    assert report.calendar is None
+
+
+async def test_a_satellite_has_no_calendar_line(tmp_path: Path) -> None:
+    """ADR-0025: the calendar runs on the base only."""
+    roots = paths.Roots(tmp_path / "state", tmp_path / "run", tmp_path / "config")
+    documents.write_json(roots.config_file, calendar_config("work", role="satellite"))
+    source = systemd.FakeUnitStates()
+    running_units(source)
+
+    snapshot = await gather(roots, source, now=NOW, settings=ControlConfig())
+    report = evaluate(snapshot, ControlConfig())
+
+    assert snapshot.satellite
+    assert snapshot.calendar == {}
+    assert report.calendar is None

@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from odsod_daemon.components.audio.cli import app as audio_app
 from odsod_daemon.components.bench.cli import app as bench_app
+from odsod_daemon.components.calendar.cli import app as calendar_app
 from odsod_daemon.components.dictation.cli import app as dictation_app
 from odsod_daemon.components.install.cli import app as install_app
 from odsod_daemon.components.note.cli import app as note_app
@@ -64,6 +65,7 @@ app.add_typer(pause_app, name="pause")
 app.add_typer(resume_app, name="resume")
 app.add_typer(status_app, name="status")
 app.add_typer(sync_app, name="sync")
+app.add_typer(calendar_app, name="calendar")
 
 app.add_typer(dictation_app, name="dictation")
 
