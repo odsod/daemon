@@ -381,6 +381,7 @@ Component tests use a temp state root, a fake clock and JSONL inputs.
 | `test_core.py`    | Table: speech and note line counts around `skip_max_lines`                                             | Skip rule: AC-17                                        |
 | `test_core.py`    | Table: meeting titles, emoji only, none; a taken name                                                  | Title, H1, file name, `-2`: AC-16                       |
 | `test_core.py`    | Crash after the document write, before each record                                                     | One document, one `finished`: AC-8                      |
+| `test_calendar.py` | Event ranges: 49% and 50%, 5 min, 4 h, the link only, a tie; real titles, emoji, a code; the block | `interactions` AC-16, AC-19 to AC-21                    |
 | `test_service.py` | Pending dictation text, then its record; 25 h old interaction                                          | No pass while pending; Warning set, then cleared: AC-12 |
 | `test_service.py` | Old summary keys in the section                                                                        | They load with no error                                 |
 

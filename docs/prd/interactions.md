@@ -34,6 +34,8 @@
   - with no title from the tab or the calendar, the document has no title,
     and the heading is "Interaction" and the local start time, such as
     "Interaction 15:00".
+- In a meeting, only the event with the same meeting link counts.
+  Another event at the same time is another talk.
 - A calendar match also gives the event's attendees, apart from the
   participants who spoke.
 - File name: the local start day and time, the host, and the meeting title
@@ -136,12 +138,12 @@ The 5 min cutoff comes from ADR-0005. Other numbers are targets.
     one interaction, also with silences over 5 min and a meeting tab that
     is lost for less than the end grace. _Check: system test; replay on
     recorded days._
-19. **AC-19** An interaction inside a calendar event of 5 min or more, and
+19. **AC-19** An interaction outside a meeting, inside a calendar event of 5 min or more, and
     under 4 h, gets the event title and attendees when at least 50% of the
     interaction overlaps the event. A real tab title wins over the event
     title. _Check: system test; replay on recorded days._
-20. **AC-20** In a meeting, an event with the same meeting link wins over
-    an event that only overlaps in time. Declined, cancelled, all-day and
+20. **AC-20** In a meeting, only an event with the same meeting link
+    matches. An event that only overlaps in time never matches a meeting. Declined, cancelled, all-day and
     free events never match. _Check: system test._
 21. **AC-21** A missing, locked or failing calendar never stops or delays a
     document. _Check: system test._

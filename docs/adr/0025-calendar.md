@@ -167,8 +167,11 @@ meeting ([ADR-0016](0016-interactions.md)). The rule:
 
 1. Take the last record of each `(source, uid, occurrence)`. Drop
    `cancelled` records and events of `max_event_h` (4 h) or longer.
-2. In a meeting: an event whose `conference` equals the meeting code wins.
-3. Otherwise, the event with the largest overlap with the interaction wins,
+2. In a meeting: only an event that overlaps the interaction and whose
+   `conference` equals the meeting code matches, whatever its overlap. No
+   other event matches a meeting: the replay of 2026-11-24..27 matched a
+   call inside an all-day event to a private event at the same time.
+3. Not in a meeting: the event with the largest overlap with the interaction wins,
    when the overlap is at least 50% of the interaction and at least 5 min.
    A tie goes to the event with the shorter duration.
 4. With no winner, the document has no `calendar` block, as today.
@@ -264,6 +267,9 @@ Section `calendar`:
   for each source every 5 min, from the base only.
 - A personal event can title a work talk that happens at the same time.
   The owner can drop the personal source from config.
+- A meeting link that is not in the owner's calendar gives no match. On
+  2026-11-24..27, 1 of 7 meetings came from an invite outside both
+  calendars, and 3 were inside an all-day event.
 - A wrong match gives a wrong title. The 50% and 5 min rule and the 4 h
   skip keep long blocks and short overlaps out. The bench replay measures
   it (plan `2026-11-28-calendar`).

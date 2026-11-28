@@ -22,8 +22,12 @@ SOURCES = (
     "events/signals",
     "events/user",
     "events/capture",
+    "events/calendar",
     "interactions",
 )
+# The calendar belongs to the owner, not to a host: every host root reads it
+# from the base's own root (ADR-0024, ADR-0025).
+CALENDAR = "events/calendar"
 # Detection reads the whole retention window (about 1 s on a busy day), and
 # coverage records mark the view dirty several times a second. Interactions are
 # batch work, so a boundary found up to 30 s late costs nothing.
@@ -51,15 +55,22 @@ def local_zone() -> ZoneInfo:
 class View:
     """Keep sorted input records; stream followers insert only new records."""
 
-    def __init__(self, roots: paths.Roots, days: int):
+    def __init__(
+        self, roots: paths.Roots, days: int, *, calendar_dir: Path | None = None
+    ):
         self.roots = roots
         self.days = days
+        self.calendar_dir = calendar_dir or roots.state / CALENDAR
         self.data: dict[str, list[Record]] = {name: [] for name in SOURCES}
         self.seen: set[tuple[str, str]] = set()
         self.tasks: dict[Path, asyncio.Task] = {}
         self.changed = asyncio.Event()
         self.dirty = True
         self.day = clock.utc_now().date()
+
+    def directory(self, source: str) -> Path:
+        """The stream directory of a source; the calendar is never per host."""
+        return self.calendar_dir if source == CALENDAR else self.roots.state / source
 
     def insert(self, source: str, record: Record) -> None:
         signature = source, json.dumps(record, sort_keys=True)
@@ -74,7 +85,7 @@ class View:
     def load(self) -> None:
         first = clock.utc_now().date() - timedelta(days=self.days)
         for source in SOURCES:
-            for path in sorted((self.roots.state / source).glob("*.jsonl")):
+            for path in sorted(self.directory(source).glob("*.jsonl")):
                 if first.isoformat() <= path.stem:
                     for record in streams.read_day(path):
                         self.insert(source, record)
@@ -102,7 +113,7 @@ class View:
             self.dirty = True
             self.day = today
         for source in SOURCES:
-            directory = self.roots.state / source
+            directory = self.directory(source)
             candidates = set(directory.glob("*.jsonl"))
             candidates.add(streams.day_path(directory, today))
             candidates.add(streams.day_path(directory, today + timedelta(days=1)))
@@ -125,7 +136,11 @@ class Worker:
         self.roots = roots
         self.common = config.load_common(roots)
         self.host = config.host_name(roots)
-        self.view = View(roots, self.common.retention_days)
+        self.view = View(
+            roots,
+            self.common.retention_days,
+            calendar_dir=paths.local_roots().state / CALENDAR,
+        )
         self.view.load()
         self.boundaries: list[Boundary] = []
         self.zone = local_zone()
@@ -216,6 +231,7 @@ class Worker:
                 self.roots,
                 self.host,
                 self.zone,
+                calendar=data[CALENDAR],
             )
         except ValueError as error:
             # A bad document front matter or meeting record: the same inputs
