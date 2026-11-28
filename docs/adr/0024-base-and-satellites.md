@@ -70,8 +70,12 @@ inbox).
   synced audio, for the transcript. The satellite's own text is only for
   the paste.
 - The runner scans `state/hosts/` every 60 s and starts new host roots.
-- Components that are not per host (parakeet, signals) run once, on the
-  base's own root.
+- Components that are not per host (parakeet, signals, calendar) run
+  once, on the base's own root.
+- The calendar belongs to the owner, not to a host. interactions of every
+  host root reads `events/calendar/` from the base's own root
+  (`paths.local_roots()`), the one read across roots
+  ([ADR-0025](0025-calendar.md)).
 - Local day: the base's time zone for every host root. A satellite in
   another zone gets day files split at the base's midnight.
 

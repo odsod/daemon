@@ -1,9 +1,10 @@
 # PRD: Health and control
 
 - Status: Accepted
-- Updated: 2026-11-26
+- Updated: 2026-11-28
 - Design: [ADR-0004](../adr/0004-orchestration-with-systemd.md),
-  [ADR-0005](../adr/0005-components-and-implementation.md)
+  [ADR-0005](../adr/0005-components-and-implementation.md),
+  [ADR-0025](../adr/0025-calendar.md)
 
 ## Problem
 
@@ -27,7 +28,8 @@
 - Warning causes: the backlog grows, the inference host or its dictation
   speech server is out of reach, a
   target is missing or full, a meeting mute failed, or a meeting tab shows
-  no speaking indicator for 5 min. A mic that gives only zeros shows Mic
+  no speaking indicator for 5 min, or a configured calendar has not been
+  read for 1 h. A mic that gives only zeros shows Mic
   muted, as a hardware mute (`ambient-recording`). Error
   is for faults that stop recording, dictation or a service.
 - A host runs a dev install → the tray shows a separate dev mark and
@@ -126,6 +128,10 @@ to confirm. Detection times for silent mics and stalls are in the
     `odsod-daemon-whisper.service` and `odsod-daemon-llama.service` as
     expected, and a failed one is Error with its restart command. Other
     hosts do not expect them. _Check: component test._
+18. **AC-18** A configured calendar that has not been read for 1 h shows
+    Warning. The reason names the calendar and the fix: unlock the wallet,
+    store the address, or check the network. A read clears it at most 30 s
+    later. _Check: system test._
 
 ## Boundaries
 

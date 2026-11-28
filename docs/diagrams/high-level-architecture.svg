@@ -29,6 +29,7 @@
 <text x="1400.0" y="644.0" font-family="'Courier New', Courier, monospace" font-size="11" font-weight="normal" text-anchor="middle" fill="#1b1b1b">capture/</text>
 <text x="1400.0" y="657.2" font-family="'Courier New', Courier, monospace" font-size="11" font-weight="normal" text-anchor="middle" fill="#1b1b1b">signals/</text>
 <text x="1400.0" y="670.4" font-family="'Courier New', Courier, monospace" font-size="11" font-weight="normal" text-anchor="middle" fill="#1b1b1b">user/</text>
+<text x="1400.0" y="683.6" font-family="'Courier New', Courier, monospace" font-size="11" font-weight="normal" text-anchor="middle" fill="#1b1b1b">calendar/</text>
 <path d="M1490.0,606 L1490.0,694 L1630.0,694 L1630.0,606 L1548.0,606 L1540.0,594 L1490.0,594 Z" fill="#f7f5ee" stroke="#1b1b1b" stroke-width="1.6"/>
 <text x="1560.0" y="626" font-family="'Courier New', Courier, monospace" font-size="13" font-weight="bold" text-anchor="middle" fill="#1b1b1b">interactions/</text>
 <text x="1560.0" y="644.0" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="11" font-weight="normal" text-anchor="middle" fill="#1b1b1b">RANGES</text>
@@ -125,15 +126,30 @@
 <text x="1404" y="400" font-family="'Courier New', Courier, monospace" font-size="11" font-weight="normal" text-anchor="start" fill="#1b1b1b">utterances/ambient/, coverage/, asr/&lt;backend&gt;/, text/</text>
 <text x="1354" y="419" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="9" font-weight="bold" text-anchor="start" fill="#1b1b1b">READS</text>
 <text x="1404" y="419" font-family="'Courier New', Courier, monospace" font-size="11" font-weight="normal" text-anchor="start" fill="#1b1b1b">audio/, utterances/dictation/, run/status.json</text>
-<rect x="1940" y="290" width="500" height="188" fill="#f7f5ee" stroke="#1b1b1b" stroke-width="1.5" stroke-dasharray="9 5"/>
-<text x="1950" y="311" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="start" fill="#1b1b1b">INFERENCE</text>
-<text x="2059" y="311" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="10" font-weight="normal" text-anchor="start" fill="#1b1b1b">ADR-0023</text>
-<text x="1954" y="330" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="10" font-weight="normal" text-anchor="start" fill="#1b1b1b">BUILDS WHISPER-SERVER AND LLAMA-SERVER FROM PINNED SOURCE, WITH PINNED</text>
-<text x="1954" y="343" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="10" font-weight="normal" text-anchor="start" fill="#1b1b1b">MODELS, ON THE INFERENCE HOST.</text>
-<text x="1954" y="374" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="9" font-weight="bold" text-anchor="start" fill="#1b1b1b">CMD</text>
-<text x="1982" y="375" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="12" font-weight="bold" text-anchor="start" fill="#1b1b1b">SERVERS</text>
-<text x="1954" y="400" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="9" font-weight="bold" text-anchor="start" fill="#1b1b1b">WRITES</text>
-<text x="2004" y="400" font-family="'Courier New', Courier, monospace" font-size="11" font-weight="normal" text-anchor="start" fill="#1b1b1b">servers/, models/</text>
+<rect x="1940" y="290" width="220" height="188" fill="#f7f5ee" stroke="#1b1b1b" stroke-width="1.5" stroke-dasharray="9 5"/>
+<text x="1950" y="311" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="start" fill="#1b1b1b">CALENDAR</text>
+<text x="2048" y="311" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="10" font-weight="normal" text-anchor="start" fill="#1b1b1b">ADR-0025</text>
+<text x="1954" y="330" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="10" font-weight="normal" text-anchor="start" fill="#1b1b1b">TURNS THE OWNER'S ICAL FEEDS</text>
+<text x="1954" y="343" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="10" font-weight="normal" text-anchor="start" fill="#1b1b1b">INTO EVENT RECORDS (BASE</text>
+<text x="1954" y="356" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="10" font-weight="normal" text-anchor="start" fill="#1b1b1b">ONLY).</text>
+<circle cx="1963" cy="383" r="9" fill="#1b1b1b"/>
+<text x="1963" y="386.6" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="10" font-weight="bold" text-anchor="middle" fill="#f7f5ee">C</text>
+<text x="1978" y="388" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="12" font-weight="bold" text-anchor="start" fill="#1b1b1b">CALENDAR</text>
+<text x="1954" y="413" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="9" font-weight="bold" text-anchor="start" fill="#1b1b1b">WRITES</text>
+<text x="2004" y="413" font-family="'Courier New', Courier, monospace" font-size="11" font-weight="normal" text-anchor="start" fill="#1b1b1b">events/calendar/</text>
+<text x="1954" y="432" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="9" font-weight="bold" text-anchor="start" fill="#1b1b1b">READS</text>
+<text x="2004" y="432" font-family="'Courier New', Courier, monospace" font-size="11" font-weight="normal" text-anchor="start" fill="#1b1b1b">SECRET SERVICE</text>
+<rect x="2200" y="290" width="240" height="188" fill="#f7f5ee" stroke="#1b1b1b" stroke-width="1.5" stroke-dasharray="9 5"/>
+<text x="2210" y="311" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="start" fill="#1b1b1b">INFERENCE</text>
+<text x="2319" y="311" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="10" font-weight="normal" text-anchor="start" fill="#1b1b1b">ADR-0023</text>
+<text x="2214" y="330" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="10" font-weight="normal" text-anchor="start" fill="#1b1b1b">BUILDS WHISPER-SERVER AND LLAMA-</text>
+<text x="2214" y="343" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="10" font-weight="normal" text-anchor="start" fill="#1b1b1b">SERVER FROM PINNED SOURCE, WITH</text>
+<text x="2214" y="356" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="10" font-weight="normal" text-anchor="start" fill="#1b1b1b">PINNED MODELS, ON THE INFERENCE</text>
+<text x="2214" y="369" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="10" font-weight="normal" text-anchor="start" fill="#1b1b1b">HOST.</text>
+<text x="2214" y="400" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="9" font-weight="bold" text-anchor="start" fill="#1b1b1b">CMD</text>
+<text x="2242" y="401" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="12" font-weight="bold" text-anchor="start" fill="#1b1b1b">SERVERS</text>
+<text x="2214" y="426" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="9" font-weight="bold" text-anchor="start" fill="#1b1b1b">WRITES</text>
+<text x="2264" y="426" font-family="'Courier New', Courier, monospace" font-size="11" font-weight="normal" text-anchor="start" fill="#1b1b1b">servers/, models/</text>
 <rect x="230" y="862" width="250" height="218" fill="#f7f5ee" stroke="#1b1b1b" stroke-width="1.5" stroke-dasharray="9 5"/>
 <text x="240" y="883" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="start" fill="#1b1b1b">CONTROL</text>
 <text x="327" y="883" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="10" font-weight="normal" text-anchor="start" fill="#1b1b1b">ADR-0018</text>
@@ -263,6 +279,11 @@
 <path d="M1200,220 L1200,290" fill="none" stroke="#f7f5ee" stroke-width="7.6"/>
 <path d="M1200,220 L1200,290" fill="none" stroke="#1b1b1b" stroke-width="1.6" marker-end="url(#arrow)"/>
 <text x="1208" y="259.0" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="11" font-weight="normal" text-anchor="start" fill="#1b1b1b">CDP</text>
+<rect x="1940" y="150" width="220" height="70" fill="#f7f5ee" stroke="#1b1b1b" stroke-width="1.4" stroke-dasharray="6 4"/>
+<text x="2050.0" y="182.9" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#1b1b1b">ICAL FEEDS, WALLET</text>
+<text x="2050.0" y="199.9" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="11" font-weight="normal" text-anchor="middle" fill="#1b1b1b">HTTPS, SECRET SERVICE</text>
+<path d="M2050,220 L2050,290" fill="none" stroke="#f7f5ee" stroke-width="7.6"/>
+<path d="M2050,220 L2050,290" fill="none" stroke="#1b1b1b" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="2490" y="320" width="200" height="700" fill="#f7f5ee" stroke="#1b1b1b" stroke-width="1.4" stroke-dasharray="6 4"/>
 <text x="2590.0" y="654.25" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="15" font-weight="bold" text-anchor="middle" fill="#1b1b1b">INFERENCE HOST</text>
 <text x="2590.0" y="671.25" font-family="Futura, 'Century Gothic', 'Avenir Next Condensed', 'Arial Narrow', Arial, sans-serif" font-size="11" font-weight="normal" text-anchor="middle" fill="#1b1b1b">WHISPER-SERVER</text>

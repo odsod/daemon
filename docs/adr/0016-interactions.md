@@ -26,6 +26,9 @@ Proposed
 - Owner decision (2026-11-25): the daemon writes no summary and calls no
   LLM for interactions. A document has no title and no summary until the
   brain agent runs. The file name uses the calendar meeting title.
+- Owner decision (2026-11-28): a calendar event that covers the
+  interaction gives the title when the tab gives none, and the attendees
+  ([ADR-0025](0025-calendar.md)). This also titles talks in a room.
 
 ## Decision
 
@@ -99,6 +102,15 @@ meeting:
 participants:
   - Alice Example
   - Owner Name
+calendar:
+  source: work
+  title: Weekly sync
+  start: 2026-11-22T15:00:00.000+01:00
+  end: 2026-11-22T15:45:00.000+01:00
+  attendees:
+    - Alice Example
+    - Bob Example
+    - Owner Name
 title: Weekly sync
 ---
 
@@ -121,8 +133,14 @@ title: Weekly sync
   of the lines and every name from the meeting's `participants` and
   `speaking` records in the range. The labels `Others` and the unset owner
   name (`Owner`) are not people, so they are left out.
-- `title` is the meeting title (`meeting.title`), or null outside a
-  meeting. The H1 is the title, or `Interaction HH:MM` (local time of the
+- `calendar` is the matched calendar event (ADR-0025 "Matching"), or
+  null: `source`, `title`, `start` and `end` (local, as the other times),
+  and `attendees`. `participants` stays the list of people seen in the
+  meeting or the lines. Attendees are who was invited.
+- `title` is the meeting title (`meeting.title`) when it is a real title.
+  Otherwise it is `calendar.title`, or null. A meeting title that is only
+  the platform name ("Microsoft Teams", "Meet") or only a meeting code is
+  not a real title. The H1 is the title, or `Interaction HH:MM` (local time of the
   first utterance) with no title. There is no summary section. The brain
   vault agent writes the title and summary it needs.
 - `start` is the first utterance's start, except for the first interaction
@@ -134,7 +152,7 @@ title: Weekly sync
 - Name: `YYYY-MM-DD-HHMM-<host>-<slug>.md`, with the local day and `HHMM`
   of the first utterance's start (not the front matter `start`, which can
   be the meeting start), the host, and a slug of the meeting title (ASCII,
-  lowercase, `-` between words, at most 40 characters). No meeting title,
+  lowercase, `-` between words, at most 40 characters). No title,
   or a title with no ASCII letter or digit left (only emoji, say):
   `YYYY-MM-DD-HHMM-<host>.md`. If the name exists with another `id`, add
   `-2` before `.md`. The host in the name keeps hosts apart in one target
@@ -166,6 +184,7 @@ title: Weekly sync
 | `text/`                 | `input`, `outcome`, `channel`, `start`, `end`, `text`                                                           |
 | `events/signals/`       | all four kinds; `at` when present (ADR-0014)                                                                    |
 | `events/user/`          | `note` (`text`), `pin`                                                                                          |
+| `events/calendar/`      | `event`, all fields (ADR-0025). Always from the base's own root, also for a satellite host root (ADR-0024)      |
 | `events/capture/`       | `start` (`prev_end`, `audio_start`), `gap` (`start`, `end`), `stop`: recording-off ranges count as covered      |
 | `config/`               | section `interactions`, `common`                                                                                |
 | Its own outputs         | `interactions/` for done IDs; `finished/interactions/` and `documents/interactions/` front matter after a crash |
@@ -331,13 +350,19 @@ Section `interactions`:
     "speaker_pad_s": 0.5,
     "echo_threshold": 0.6,
     "echo_tolerance_s": 2,
-    "waiting_warn_h": 24
+    "waiting_warn_h": 24,
+    "calendar_min_overlap": 0.5,
+    "calendar_min_s": 300,
+    "calendar_max_event_h": 4
   }
 }
 ```
 
 - `meeting_cutoffs` maps a meeting code to a cutoff in seconds, such as
   `{"abc-defg-hij": 60}` for the permanent call.
+- `calendar_min_overlap` is the share of the interaction that the event
+  must cover. `calendar_min_s` is the least overlap in seconds. Events of
+  `calendar_max_event_h` or longer never match.
 - `owner_aliases` holds other names the platforms show for the owner's own
   tile.
 - The section ignores unknown keys. The keys of the old summary (`model`,
@@ -416,7 +441,9 @@ Component tests use a temp state root, a fake clock and JSONL inputs.
 
 - One document per interaction on each host, within 30 s of its close
   once speech has caught up. It has no summary, and no title outside a
-  meeting, until the brain vault agent runs.
+  meeting or a calendar event, until the brain vault agent runs.
+- A calendar event that changes after the document is written does not
+  change the document. Documents never change (ADR-0003).
 - Speaker names exist only inside Meet and Teams meetings with a working
   indicator. All else is the owner and "Others".
 - Boundaries need segmentation's `coverage/` stream. Without it, an
