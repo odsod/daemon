@@ -281,14 +281,18 @@ Per channel (`mic`, `sys`) one task reads new audio and runs the cutter.
   `ambient.prompt_min_s` gets no prompt. On a short near-silent clip,
   whisper goes on with the comma list of the prompt ("and many more.",
   "och så vidare."), the largest group of hallucinations on 2026-11-24..27.
-  Null keeps the prompt on every clip. The backtest picks the value.
+  Default 3 s; null keeps the prompt on every clip. Backtest 2026-11-28
+  (734 labelled clips), with the phantom list: known phantom lines fell
+  from 69 to 1, and 0.9% of speech lines of 3 or more words were lost.
 - **Confidence gate** (ambient): the `asr` record keeps
   `no_speech_prob` (the highest of the reply's segments) and
   `avg_logprob` (the lowest). When `ambient.no_speech_max` and
   `ambient.logprob_min` are set, and the reply is above the first and
   below the second, the outcome is `empty` with `gate: "confidence"`. This
-  is the no-speech rule of the original whisper. Null turns it off. The
-  backtest picks the values.
+  is the no-speech rule of the original whisper. Defaults 0.6 and -1.0,
+  the whisper values (Meetily: 0.55 and -1.0). Null turns it off. In the
+  backtest these values dropped no clip; stricter values lost real speech
+  before they removed a phantom (0.4 and -0.3: 5% of speech lost).
 - **Empty result:** whitespace-only text gives outcome `empty`.
 - **Battery:** while `lib.power.on_mains()` is false and the whisper URL is
   a loopback address, the worker sends no request and work

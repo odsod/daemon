@@ -69,7 +69,12 @@
 ## Done when
 
 - `uv run odsodctl bench report` on the labelled set: phantom rate at most
-  3%, lost speech rate at most 1%, WER no worse than `live`.
+  3%, lost speech rate at most 1% for reference lines of 3 or more words,
+  WER no worse than `live`.
+- Lost lines of 1 or 2 words are counted, not gated (owner decision,
+  2026-11-28: they carry little meaning). The gate is no looser than the
+  research tools: Whisper `no_speech` 0.55 to 0.6 with `logprob` -1.0
+  (Meetily, Whisper defaults).
 - The split replay gives 1 interaction for each online meeting that the
   owner confirmed, and the same splits as today when no meeting is open.
 - `mise run build` passes.
@@ -79,6 +84,19 @@
 - 2026-11-27: plan made; streams frozen (17 MB, 49 files).
 - 2026-11-27: gold for the split replay: 7 online meetings on 11-24..26,
   one interaction each, also a co-working call with silences up to 20 min.
+- 2026-11-27: split replay with the new silence rule and a 30 s grace: 1
+  interaction for each gold meeting (was 24 for 7). One extra 1-utterance
+  fragment comes from a Teams code change; it gets no document.
+- 2026-11-27: 734 bench cases: 430 Gemini labels (screened clips, 5 s or
+  shorter), 104 local labels, 200 longer clips with the live text. Only 19
+  cases have no speech, so the phantom rate has a wide error.
+- 2026-11-27: bench runs that timed out saved no results. Fix: the timeout
+  grows with the cases, and a timeout keeps finished results.
+- 2026-11-28: round 1 (5 setups). No glossary prompt under 3 s gives real
+  words in place of the list-continuation phantoms. The phrase list alone
+  drops those lines, and so loses the speech behind them. Most phantoms
+  left are fillers ("Yeah", "Hmm") on clips that Gemini marked as no
+  speech.
 
 ## Decisions to confirm
 

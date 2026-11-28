@@ -171,9 +171,15 @@ async def test_recorded_response_and_fallback(temp_root):
 @pytest.mark.parametrize(
     "ambient,segments,outcome,gate",
     [
-        ({}, [{"no_speech_prob": 0.9, "avg_logprob": -1.4}], "ok", None),
         (
-            {"no_speech_max": 0.6},
+            {"no_speech_max": None, "logprob_min": None},
+            [{"no_speech_prob": 0.9, "avg_logprob": -1.4}],
+            "ok",
+            None,
+        ),
+        ({}, [{"no_speech_prob": 0.9, "avg_logprob": -1.4}], "empty", "confidence"),
+        (
+            {"no_speech_max": 0.6, "logprob_min": None},
             [{"no_speech_prob": 0.9, "avg_logprob": -1.4}],
             "ok",
             None,

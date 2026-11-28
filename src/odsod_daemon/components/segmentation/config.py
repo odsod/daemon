@@ -43,10 +43,11 @@ class Ambient(BaseModel):
     language: str = "auto"
     languages: list[str] = Field(default_factory=lambda: ["sv", "en"])
     fallback_language: str = "sv"
-    # Off (None) by default; the backtest picks the values (ADR-0012).
-    no_speech_max: float | None = Field(default=None, ge=0, le=1)
-    logprob_min: float | None = None
-    prompt_min_s: float | None = Field(default=None, gt=0)
+    # Backtest 2026-11-28 (ADR-0012): the gate matches the Whisper defaults,
+    # and clips under 3 s get no glossary prompt. None turns a knob off.
+    no_speech_max: float | None = Field(default=0.6, ge=0, le=1)
+    logprob_min: float | None = -1.0
+    prompt_min_s: float | None = Field(default=3.0, gt=0)
 
 
 class Dictation(BaseModel):
@@ -99,5 +100,8 @@ class Speech(BaseModel):
             "and",
             "and the rest of the team",
             "och så vidare",
+            "the rest of the crew",
+            "the rest of the staff",
+            "Subtitles by the Amara.org community",
         ]
     )
