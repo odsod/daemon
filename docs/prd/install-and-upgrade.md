@@ -1,11 +1,12 @@
 # PRD: Install and upgrade
 
 - Status: Accepted
-- Updated: 2026-11-24
+- Updated: 2026-11-28
 - Design: [ADR-0006](../adr/0006-installation.md),
   [ADR-0020](../adr/0020-hot-deploy.md),
   [ADR-0023](../adr/0023-inference-servers.md),
-  [ADR-0004](../adr/0004-orchestration-with-systemd.md)
+  [ADR-0004](../adr/0004-orchestration-with-systemd.md),
+  [ADR-0025](../adr/0025-calendar.md)
 
 ## Problem
 
@@ -21,8 +22,10 @@
 
 - New host → the owner runs `mise run daemon:setup` from the `machine`
   repo, with no other step → all services run, recording starts, the
-  remaps and shortcuts work. No token or secret is needed (owner decision,
-  2026-11-23).
+  remaps and shortcuts work. No token or secret is needed to install
+  (owner decision, 2026-11-23). An optional feature that needs a secret,
+  such as the calendar, reads it from the owner's wallet (owner decision,
+  2026-11-28).
 - The `machine` repo runs `daemon:setup` again, today when the owner runs it
   → the host runs the newest `main`. Services restart; recording has a short
   gap and the keyboard is plain for a moment.
@@ -88,7 +91,9 @@ during an upgrade is `ambient-recording` AC-4.
    manual._
 10. **AC-10** A failed step prints which step failed and the command to rerun
     it. _Check: manual._
-11. **AC-11** No running service reads a secret. _Check: system test._
+11. **AC-11** No unit and no config file holds a secret. A running service
+    reads a secret only from the owner's wallet, and never opens a wallet
+    dialog. _Check: system test._
 12. **AC-12** `mise run deploy` makes a code change live in at most 60 s
     (target). _Check: manual._
 13. **AC-13** While a host runs local work, `odsodctl version` prints the
@@ -124,7 +129,7 @@ during an upgrade is `ambient-recording` AC-4.
   `machine` repo decides when a host upgrades (owner decision, 2026-11-23).
 - Hosts that the `machine` repo does not provision, or other Linux
   distributions.
-- Secrets read by running services.
+- Secrets in units, config files or the repo.
 - A live link from the workspace to the running system. Each change goes
   through `deploy` (owner decision, 2026-11-23).
 

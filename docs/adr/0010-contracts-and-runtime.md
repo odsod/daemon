@@ -46,6 +46,7 @@ them.
 | `events/capture/`                                                     | capture                                                 | transcript, interactions                                                 |
 | `CAPTURE_APP_NAME` constant                                           | capture (`contract.py`)                                 | dictation (skips capture's own PipeWire streams)                         |
 | `events/signals/`                                                     | signals                                                 | transcript, interactions                                                 |
+| `events/calendar/`                                                    | calendar (base only)                                    | interactions                                                             |
 | `events/user/`                                                        | transcript (`note`, `pin`), control (`pause`, `resume`) | transcript, interactions                                                 |
 | `utterances/ambient/`                                                 | speech                                                  | transcript, interactions, control                                        |
 | `utterances/dictation/`                                               | dictation                                               | speech, transcript, interactions, control                                |
@@ -105,6 +106,7 @@ Required fields per stream. `ts` and `kind` are implied.
 |                         | `meeting-end`   | `platform`, `code`, `at`                                                                                                                                                     |
 |                         | `participants`  | `platform`, `code`, `names` (list, full set after the change)                                                                                                                |
 |                         | `speaking`      | `platform`, `code`, `names` (list of who speaks now; empty list for nobody), `at`                                                                                            |
+| `events/calendar/`      | `event`         | `source`, `uid`, `occurrence`, `start`, `end`, `title`, `attendees`, `conference`, `status` (`confirmed`, `cancelled`); ADR-0025                                             |
 | `events/user/`          | `note`          | `text`                                                                                                                                                                       |
 |                         | `pin`           | `text` (may be empty)                                                                                                                                                        |
 |                         | `pause`         | (none; `by` beyond the seam, ADR-0018)                                                                                                                                       |
@@ -185,6 +187,7 @@ precedence of states
 | `parakeet-unavailable`  | pipeline | Warning  |
 | `target-missing`        | pipeline | Warning  |
 | `no-speaking-indicator` | pipeline | Warning  |
+| `calendar-unavailable`  | pipeline | Warning  |
 | `interactions-waiting`  | pipeline | Warning  |
 | `mute-failed`           | session  | Warning  |
 | `stale-mutes-cleared`   | session  | Warning  |
@@ -308,6 +311,7 @@ Mic muted as `mic-muted`.
 | `retention`                                        | capture    | No       | Run by the retention timer                         |
 | `audio play\|export <id> [--pad]`                  | capture    | Yes      | Re-listen to one utterance                         |
 | `shortcuts`                                        | shortcuts  | Yes      |                                                    |
+| `calendar check`                                   | calendar   | Yes      | Secret state, fetch, events in 24 h; no URL        |
 | `bench cases\|list\|run\|accept\|delete\|report`   | bench      | Yes      | Extra `bench`                                      |
 | `install [--system]`                               | install    | No       |                                                    |
 | `inference setup [--check]`                        | inference  | No       | Inference host only; idempotent; no root           |

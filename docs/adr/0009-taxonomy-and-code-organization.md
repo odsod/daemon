@@ -68,6 +68,7 @@ This ADR defines the code layout. ADR-0005 refers to it.
 | inference    | servers                                            | [ADR-0023](0023-inference-servers.md)         |
 | dictation    | dictation, unmute-stale                            | [ADR-0013](0013-dictation.md)                 |
 | signals      | signals                                            | [ADR-0014](0014-signals.md)                   |
+| calendar     | calendar                                           | [ADR-0025](0025-calendar.md)                  |
 | transcript   | transcript, note, pin                              | [ADR-0015](0015-transcript.md)                |
 | interactions | interactions                                       | [ADR-0016](0016-interactions.md)              |
 | publishing   | publish                                            | [ADR-0017](0017-publishing.md)                |
@@ -88,7 +89,8 @@ Subsystem rules:
    components may import each other's internals. An architecture test
    checks this in `mise run build` ([ADR-0010](0010-contracts-and-runtime.md)).
 3. **Each outside system has one subsystem.** PipeWire is in capture, the
-   browser in signals, KWin in shortcuts, the kernel input devices in keys,
+   browser in signals, the calendar feeds and the Secret Service in
+   calendar, KWin in shortcuts, the kernel input devices in keys,
    the whisper.cpp and llama.cpp builds in inference.
    Clients that several subsystems need, such as the inference host, are in
    `lib/` with no business logic.

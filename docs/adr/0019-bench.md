@@ -138,8 +138,8 @@ The setup manifest, in each result:
   URLs before it starts. Ambient audio then never leaves the owner's hosts and
   the inference host (`benchmarking` AC-8).
 - Not in this version: a streaming model on the host CPU and a cloud model.
-  Each needs its own library, and so an ADR (ADR-0005, "A new runtime
-  dependency needs an ADR"). The setup interface below is ready for them.
+  Each needs its own library (a row in the ADR-0005 Libraries table) and
+  an adapter. The setup interface below is ready for them.
   A local CPU model behind a whisper-server on `localhost` works today as
   an `asr` setup.
 

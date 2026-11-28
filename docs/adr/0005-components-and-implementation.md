@@ -58,6 +58,8 @@ This ADR is the index of components. Each subsystem ADR holds its design.
 | D-Bus (KWin, KGlobalAccel)          | `dbus-fast` (asyncio)                         |
 | Prompt templates                    | `jinja2`                                      |
 | Benchmark (optional extra `bench`)  | `jiwer`                                       |
+| Secret Service (KDE Wallet)         | `secretstorage` (over `jeepney`)              |
+| iCal parse and recurrence           | `icalendar`, `recurring-ical-events`          |
 | Logging                             | stdlib `logging` to stdout (journald)         |
 
 - The `silero-vad` package requires torch and CUDA libraries, about 3 GB
@@ -69,7 +71,11 @@ This ADR is the index of components. Each subsystem ADR holds its design.
 - whisper-server and llama-server are C++ programs. The daemon builds them
   from pinned source tarballs and runs them as user units
   ([ADR-0023](0023-inference-servers.md)). They are no Python dependency.
-- A new runtime dependency needs an ADR.
+- Prefer a maintained library to own code. The old rule ("a new runtime
+  dependency needs an ADR") came from the Go design, where each library was
+  a cost. In Python, a library that does the job keeps the code small
+  (owner decision, 2026-11-28). Add its row to this table in the same pull
+  request, and name it in the subsystem ADR's "Outside dependencies".
 
 ### Code layout
 
@@ -200,7 +206,9 @@ shows the overview, [`overview.py`](../diagrams/overview.py). Regenerate with
 - Each always-on Python service uses on the order of 100 MB of memory.
 - PySide6 is a large dependency, only for the tray icon. It runs in its own
   unit, so it never shares a process with dictation.
-- No secrets, no Hugging Face token and no model download in version 1.
+- No Hugging Face token and no model download in version 1. Secrets come
+  only from the owner's Secret Service, for optional features such as the
+  calendar ([ADR-0006](0006-installation.md) "Secrets").
 - Dictation needs the keys service and an inference host. Without them, Left
   Alt is a plain Alt, the tray shows why, and the rest of the system runs
   on.

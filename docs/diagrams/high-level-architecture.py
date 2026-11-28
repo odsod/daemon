@@ -25,7 +25,7 @@ FOLDERS = [
     ("coverage", ["AUDIO CUT", "UNTIL"]),
     ("asr", ["<backend>/"]),
     ("text", ["CLEANED TEXT"]),
-    ("events", ["capture/", "signals/", "user/"]),
+    ("events", ["capture/", "signals/", "user/", "calendar/"]),
     ("interactions", ["RANGES"]),
     ("documents", ["transcripts/", "interactions/"]),
     ("finished", ["transcript/", "interactions/"]),
@@ -50,6 +50,7 @@ WRITES = {
     "capture": ["audio/mic/, audio/sys/", "events/capture/"],
     "dictation": ["utterances/dictation/", "run/status.json, muted.json"],
     "signals": ["events/signals/"],
+    "calendar": ["events/calendar/"],
     "speech": ["utterances/ambient/, coverage/, asr/<backend>/, text/"],
     "control": ["run/paused, events/user/"],
     "transcript": ["documents/transcripts/, events/user/", "finished/transcript/"],
@@ -69,6 +70,7 @@ SUMMARY = {
     "dictation": "RECORDS WHILE THE KEY IS HELD AND PASTES THE CLEANED TEXT.",
     "capture": "RECORDS MIC AND SYSTEM AUDIO TO DISK, ALL DAY.",
     "signals": "TURNS MEETING TABS INTO MEETING AND SPEAKER EVENTS.",
+    "calendar": "TURNS THE OWNER'S ICAL FEEDS INTO EVENT RECORDS (BASE ONLY).",
     "speech": "CUTS AUDIO INTO UTTERANCES, THEN TRANSCRIBES AND CLEANS EACH ONE ON THE INFERENCE HOST.",
     "shortcuts": "ONE CHORD PER APP: FRONT, START OR MINIMIZE, ON EVERY HOST.",
     "control": "SHOWS IF THE DAEMON RECORDS AND WHAT IS WRONG; PAUSE AND RESUME.",
@@ -88,6 +90,7 @@ READS = {
     "speech": ["audio/, utterances/dictation/, run/status.json"],
     "transcript": ["utterances/, coverage/, text/, events/"],
     "interactions": ["utterances/, coverage/, text/, events/"],
+    "calendar": ["SECRET SERVICE"],
     "publishing": ["documents/, finished/"],
     "control": [
         "audio/, utterances/,",
@@ -133,7 +136,8 @@ FRAMES = {
         "ADR-0012",
         [("C", "SEGMENTATION"), ("C", "TRANSCRIPTION"), ("C", "CLEANUP")],
     ),
-    "inference": (1940, 500, "up", "ADR-0023", [("CMD", "SERVERS")]),
+    "calendar": (1940, 220, "up", "ADR-0025", [("C", "CALENDAR")]),
+    "inference": (2200, 240, "up", "ADR-0023", [("CMD", "SERVERS")]),
     "control": (
         230,
         250,
@@ -267,6 +271,10 @@ p.flow(
 # signals to the browser
 p.ext(1100, 150, 200, 70, "BROWSER", ["MEETING TABS"])
 p.flow([(1200, 220), (1200, UF[0])], "CDP", width=THIN)
+
+# calendar to the iCal feeds and the wallet
+p.ext(1940, 150, 220, 70, "ICAL FEEDS, WALLET", ["HTTPS, SECRET SERVICE"])
+p.flow([(2050, 220), (2050, UF[0])], width=THIN)
 
 # inference host: right strip
 p.ext(

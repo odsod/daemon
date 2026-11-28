@@ -1,11 +1,12 @@
 # PRD: Interactions
 
 - Status: Accepted
-- Updated: 2026-11-25
+- Updated: 2026-11-28
 - Design: [ADR-0002](../adr/0002-high-level-architecture.md),
   [ADR-0003](../adr/0003-filesystem-interface.md),
   [ADR-0005](../adr/0005-components-and-implementation.md),
-  [ADR-0016](../adr/0016-interactions.md)
+  [ADR-0016](../adr/0016-interactions.md),
+  [ADR-0025](../adr/0025-calendar.md)
 
 ## Problem
 
@@ -24,10 +25,17 @@
 - Each document has the time range, the participants, and the transcript
   with a speaker name on each line.
 - Title (owner decision, 2026-11-25):
-  - in a meeting, the title and the heading are the calendar meeting
-    title;
-  - outside a meeting, the document has no title, and the heading is
-    "Interaction" and the local start time, such as "Interaction 15:00".
+  - in a meeting, the title and the heading are the meeting title from
+    the tab;
+  - a calendar event of the owner that covers the interaction gives the
+    title when the tab gives none, or only the platform name, such as
+    "Microsoft Teams" (owner decision, 2026-11-28). This also covers a talk
+    in a room or a phone call;
+  - with no title from the tab or the calendar, the document has no title,
+    and the heading is "Interaction" and the local start time, such as
+    "Interaction 15:00".
+- A calendar match also gives the event's attendees, apart from the
+  participants who spoke.
 - File name: the local start day and time, the host, and the meeting title
   in short form, such as `2026-11-22-1500-work-laptop-weekly-sync.md`.
   With no meeting title, or a title of only emoji, the name ends at the
@@ -68,6 +76,9 @@
 - Documents wait more than 24 h → the tray shows Warning.
 - A crash during the batch pass → the interaction is done again from the
   start. No document is lost or doubled.
+- The calendar is not set up, the wallet is locked, or the calendar cannot
+  be read → documents come as before, with no calendar title. After 1 h
+  with no calendar read, the tray shows Warning.
 
 ## Acceptance criteria
 
@@ -114,8 +125,8 @@ The 5 min cutoff comes from ADR-0005. Other numbers are targets.
     terms. Both are hidden when the document is rendered. _Check: system
     test._
 16. **AC-16** In a meeting, the title, the heading and the end of the file
-    name come from the meeting title. Outside a meeting, the title is
-    empty, the heading is "Interaction HH:MM" and the file name ends at the
+    name come from the meeting title. With no meeting title and no
+    calendar match (AC-19), the title is empty, the heading is "Interaction HH:MM" and the file name ends at the
     host. A title with no letter or digit left counts as none. A taken name
     gets `-2`. _Check: system test._
 17. **AC-17** An interaction with at most 3 speech lines and no note gives
@@ -125,6 +136,15 @@ The 5 min cutoff comes from ADR-0005. Other numbers are targets.
     one interaction, also with silences over 5 min and a meeting tab that
     is lost for less than the end grace. _Check: system test; replay on
     recorded days._
+19. **AC-19** An interaction inside a calendar event of 5 min or more, and
+    under 4 h, gets the event title and attendees when at least 50% of the
+    interaction overlaps the event. A real tab title wins over the event
+    title. _Check: system test; replay on recorded days._
+20. **AC-20** In a meeting, an event with the same meeting link wins over
+    an event that only overlaps in time. Declined, cancelled, all-day and
+    free events never match. _Check: system test._
+21. **AC-21** A missing, locked or failing calendar never stops or delays a
+    document. _Check: system test._
 
 ## Boundaries
 

@@ -355,10 +355,15 @@ run = 'sudo "$(command -v odsodctl)" install --system'
 - The next `daemon:setup` from the `machine` repo puts `main` back. It
   sees the `dev` source (or a different commit) and reinstalls.
 
-#### No secrets in v1
+#### Secrets
 
-- The install and the running services read no secret. No unit has
-  `EnvironmentFile=` or `LoadCredential=` (`install-and-upgrade` AC-11).
+- The install reads no secret. No unit has `EnvironmentFile=` or
+  `LoadCredential=`, and no config file holds a secret
+  (`install-and-upgrade` AC-11).
+- A running service reads a secret only from the owner's Secret Service
+  (KDE Wallet), and never unlocks it, so no dialog opens. A locked wallet
+  turns the feature off until the owner logs in. The calendar is the first
+  user ([ADR-0025](0025-calendar.md), owner decision, 2026-11-28).
 - A later diarization extra needs a Hugging Face token for its gated model.
   Its ADR decides how the token gets to the host.
 
@@ -507,7 +512,9 @@ install record and shows the dev mark (`health-and-control` AC-15).
 
 ### Encrypted token in a repo (fnox with age)
 
-- Not needed in v1: there is no secret. Revisit with the diarization extra.
+- Not needed: the only secrets are the owner's own calendar addresses, and
+  KDE Wallet already holds them on each host. Revisit with the diarization
+  extra.
 
 ## Consequences
 
