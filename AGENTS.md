@@ -34,7 +34,7 @@ Read first:
 | `docs/research/`                       | Studies of similar apps (Handy, Voxtype, OpenWhispr, …); `alternatives.md` compares them |
 | `docs/diagrams/`                       | Diagram sources (`.py`) and rendered `.svg`                                              |
 | `.agents/skills/`                      | Repo skills (`prd`)                                                                      |
-| `mise.toml`                            | Tasks: `build` (CI gate), `test`, `lint`, `deploy`                                       |
+| `mise.toml`                            | Tasks: `build` (CI gate), `test`, `lint`, `deploy` (dev install; see "Deploy")           |
 
 Live host, outside the repo:
 
@@ -46,3 +46,16 @@ Live host, outside the repo:
 Work comes from one plan in `docs/plans/`. Run `mise run build` before you
 push any change. It is the CI gate. Every change goes through a pull
 request; never push to `main`.
+
+## Deploy
+
+- Merged `main` to the live host: run `mise run daemon:setup` in the
+  machine repo (`~/Code/github.com/odsod/machine`). It installs from git,
+  and `odsodctl status` shows no `dev` mark.
+- `mise run deploy` is a dev install, only to test unmerged code. The units
+  then run this workspace's `.venv`, so a later `uv sync` or edit here
+  changes the live system. Switch back with `mise run daemon:setup`.
+- A capture restart leaves a recording gap of about 2 s. An install
+  restarts capture when the capture digest or a unit file changes, and a
+  switch between git and dev installs changes every unit file (ADR-0020).
+  Tell the owner before an install that restarts capture.
