@@ -28,6 +28,7 @@ SUBSYSTEMS = {
     "dictation": "dictation",
     "unmute_stale": "dictation",
     "signals": "signals",
+    "calendar": "calendar",
     "transcript": "transcript",
     "note": "transcript",
     "pin": "transcript",

@@ -23,6 +23,7 @@ SEVERITY: dict[str, Severity] = {
     "parakeet-unavailable": "warning",
     "target-missing": "warning",
     "no-speaking-indicator": "warning",
+    "calendar-unavailable": "warning",
     "interactions-waiting": "warning",
     "mute-failed": "warning",
     "stale-mutes-cleared": "warning",
