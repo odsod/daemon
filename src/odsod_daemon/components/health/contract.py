@@ -26,6 +26,8 @@ class Reason(BaseModel):
     since: str
     message: str
     fix: str | None = None
+    # The fault key, such as the calendar source name (ADR-0010).
+    key: str | None = None
 
 
 class ServiceState(BaseModel):
@@ -71,6 +73,8 @@ class StatusReport(BaseModel):
     base: str | None = None
     # The end of the last complete sync pass.
     last_sync: str | None = None
+    # Each configured calendar source and its state; None without sources.
+    calendar: dict[str, str] | None = None
     dev: bool = False
     commit: str | None = None
     workspace: str | None = None

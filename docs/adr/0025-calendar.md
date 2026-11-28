@@ -63,6 +63,8 @@ Proposed
 - Command: `odsodctl calendar check`. For each source, it prints the
   secret state, the fetch result and the number of events in the next
   24 h. It never prints the URL or an event title.
+- `odsodctl status` lists each configured source and its state, read from
+  the `calendar-unavailable` fault: it makes no wallet or network call.
 
 ### Writes
 
@@ -118,8 +120,8 @@ One record kind, `event`, one record for each occurrence change:
 
 | Module        | Job                                                        |
 | ------------- | ---------------------------------------------------------- |
-| `config.py`   | `CalendarConfig`                                           |
-| `contract.py` | `CalendarEvent`                                            |
+| `config.py`   | `CalendarConfig`; `contract.py` re-exports it for control   |
+| `contract.py` | `CalendarEvent`, and the config section control reads       |
 | `wallet.py`   | Look up one URL by source name; never unlock               |
 | `feed.py`     | Pure: iCal bytes and a window to a list of `CalendarEvent` |
 | `diff.py`     | Pure: last state and new events to the records to write    |
