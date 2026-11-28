@@ -64,4 +64,11 @@ def test_phantom_and_lost_rates(references, outputs, phantom, lost):
     """PRD live-transcript AC-19: an empty reference with output is a phantom;
     a non-empty reference with no output is lost speech."""
     assert phantom_rate(references, outputs) == phantom
-    assert lost_rate(references, outputs) == lost
+    assert lost_rate(references, outputs, min_words=1) == lost
+
+
+def test_lost_rate_counts_lines_of_three_words():
+    """PRD live-transcript AC-19: lost lines of 1 or 2 words do not count."""
+    references = ["och så", "det var bra igen", "and uh"]
+    assert lost_rate(references, ["", "", ""]) == 1.0
+    assert lost_rate(references, ["", "Det var bra.", ""]) == 0.0

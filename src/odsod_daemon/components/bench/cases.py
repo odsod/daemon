@@ -45,7 +45,7 @@ class Source(BaseModel):
     reference: str | None = None
 
 
-SkipReason = Literal["already-a-case", "audio-gone"]
+SkipReason = Literal["already-a-case", "audio-gone", "live-failed"]
 
 
 @dataclass(frozen=True)
@@ -336,16 +336,19 @@ def write_case(
     *,
     reference: str | None = None,
     source: paths.Roots | None = None,
+    host: str | None = None,
 ) -> Path:
     """Write one self-contained case directory under ``roots``.
 
     A given ``reference`` replaces the draft. Empty means no speech.
-    ``source`` holds the audio and the live data, when another host root.
+    ``source`` holds the audio and the live data, when another host root,
+    and ``host`` names that host.
     """
     if source is None:
         source = roots
-    common = setups.host_config(roots).get("common")
-    host = common.get("host", "unknown") if isinstance(common, dict) else "unknown"
+    if host is None:
+        common = setups.host_config(roots).get("common")
+        host = common.get("host", "unknown") if isinstance(common, dict) else "unknown"
     case_id = (
         f"int-{candidate.source_id}"
         if candidate.kind == "interaction"
@@ -411,11 +414,16 @@ def from_sources(
         if item.host is None:
             host_roots = roots
         else:
-            with paths.host(item.host):
-                host_roots = paths.roots()
+            state = roots.state / paths.HOSTS / paths.check_host(item.host)
+            host_roots = paths.Roots(
+                state=state, run=state / "run", config=roots.config
+            )
         record = _text_record(host_roots, item.source_id)
         if record is None or record.get("channel") not in {"mic", "sys", "dic"}:
             raise KeyError(f"unknown source id: {item.source_id}")
+        if record.get("outcome") in {"failed", "expired"}:
+            skipped.append(Skip(item.source_id, "live-failed"))
+            continue
         candidate = _text_candidate(host_roots, record)
         if not available(
             host_roots,
@@ -428,7 +436,11 @@ def from_sources(
         known.add(item.source_id)
         # The case lives in this host's bench root; the audio in the source.
         directory = write_case(
-            roots, candidate, reference=item.reference, source=host_roots
+            roots,
+            candidate,
+            reference=item.reference,
+            source=host_roots,
+            host=item.host,
         )
         written.append(directory.name)
     return written, skipped

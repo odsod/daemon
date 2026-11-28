@@ -137,7 +137,8 @@ def cases_command(
         try:
             written, skipped = cases.from_sources(roots, _sources(Path(from_file)))
         except (KeyError, OSError, ValueError) as error:
-            typer.echo(error.args[0], err=True)
+            message = error.args[0] if isinstance(error, KeyError) else str(error)
+            typer.echo(message, err=True)
             raise typer.Exit(1) from error
     else:
         written = cases.top_up(

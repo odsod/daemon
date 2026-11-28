@@ -245,8 +245,8 @@ def test_phantom_and_lost_rows_for_each_ambient_channel(bench_root):
     for channel in ("mic", "sys"):
         references = {
             "silent": "",
-            "lost": "Riktig text.\n",
-            "ok": "Riktig text.\n",
+            "lost": "Det här är riktig text.\n",
+            "ok": "Det här är riktig text.\n",
         }
         for note, value in references.items():
             ident = ids[(channel, note)]
@@ -254,10 +254,10 @@ def test_phantom_and_lost_rows_for_each_ambient_channel(bench_root):
         cases.accept(roots, [ids[(channel, note)] for note in references], by="owner")
     add_result(roots, stored[ids[("mic", "silent")]], output="Tack för att du tittade.")
     add_result(roots, stored[ids[("mic", "lost")]], output="")
-    add_result(roots, stored[ids[("mic", "ok")]], output="Riktig text.")
+    add_result(roots, stored[ids[("mic", "ok")]], output="Det här är riktig text.")
     add_result(roots, stored[ids[("sys", "silent")]], output="and so on.")
     add_result(roots, stored[ids[("sys", "lost")]], output="")
-    add_result(roots, stored[ids[("sys", "ok")]], output="Riktig text.")
+    add_result(roots, stored[ids[("sys", "ok")]], output="Det här är riktig text.")
 
     built = report.report(roots)
     phantom = [row for row in built.rows if row.measure == "phantom"]
@@ -296,7 +296,7 @@ def test_drafts_score_in_their_own_rows(bench_root):
     row = rows[0]
     assert row.state == "draft" and row.draft == 1 and row.accepted == 0
     assert row.score == 100.0 and row.group == f"ambient {draft.channel}"
-    assert "draft" in report.render([row]).split()
+    assert report.render([row]).endswith(" draft")
     kept = [
         row
         for row in with_drafts.rows

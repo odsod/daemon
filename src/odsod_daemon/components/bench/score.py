@@ -70,12 +70,17 @@ def phantom_rate(references: Sequence[str], outputs: Sequence[str]) -> float | N
     return sum(1 for _, output in pairs if output) / len(pairs)
 
 
-def lost_rate(references: Sequence[str], outputs: Sequence[str]) -> float | None:
-    """Share of speech cases that give no output. None with no such case."""
+def lost_rate(
+    references: Sequence[str], outputs: Sequence[str], *, min_words: int = 3
+) -> float | None:
+    """Share of speech cases of ``min_words`` or more that give no output.
+
+    None with no such case. Shorter lines carry little meaning (AC-19).
+    """
     pairs = [
         (normalize(reference), normalize(output))
         for reference, output in zip(references, outputs, strict=True)
-        if normalize(reference)
+        if len(normalize(reference).split()) >= max(min_words, 1)
     ]
     if not pairs:
         return None
