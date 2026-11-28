@@ -6,12 +6,16 @@ from datetime import datetime, tzinfo
 
 import yaml
 
+from odsod_daemon.components.calendar.contract import CalendarEvent
 from odsod_daemon.components.interactions.boundaries import Boundary, Record, at, key
+from odsod_daemon.components.interactions.calendar import title
 from odsod_daemon.components.interactions.config import InteractionsConfig
 from odsod_daemon.components.interactions.contract import (
+    CalendarMatch,
     InteractionDocument,
     MeetingInfo,
 )
+from odsod_daemon.lib import clock
 
 
 def transcript(lines: list[Record], zone: tzinfo, markdown: bool = False) -> str:
@@ -44,14 +48,15 @@ def metadata(
     events: list[Record],
     host: str,
     zone: tzinfo,
+    event: CalendarEvent | None = None,
 ) -> InteractionDocument:
     names = {line["name"] for line in lines if line["channel"] != "note"}
-    for event in events:
+    for meeting_event in events:
         if (
-            key(event) == key(boundary.meeting)
-            and boundary.start <= at(event) <= boundary.end
+            key(meeting_event) == key(boundary.meeting)
+            and boundary.start <= at(meeting_event) <= boundary.end
         ):
-            names.update(event.get("names", []))
+            names.update(meeting_event.get("names", []))
     # Labels, not people: unknown remote speech and the unset owner name.
     names -= {"Others", InteractionsConfig.model_fields["owner_name"].default}
     meeting = MeetingInfo.model_validate(boundary.meeting) if boundary.meeting else None
@@ -65,7 +70,25 @@ def metadata(
         timezone=str(zone),
         meeting=meeting,
         participants=sorted(names),
-        title=(meeting.title.strip() or None) if meeting else None,
+        calendar=block(event, zone),
+        title=title(boundary.meeting, event),
+    )
+
+
+def block(event: CalendarEvent | None, zone: tzinfo) -> CalendarMatch | None:
+    """The calendar block: local times with the offset, as the other times."""
+    if event is None:
+        return None
+    return CalendarMatch(
+        source=event.source,
+        title=event.title,
+        start=clock.parse_iso(event.start)
+        .astimezone(zone)
+        .isoformat(timespec="milliseconds"),
+        end=clock.parse_iso(event.end)
+        .astimezone(zone)
+        .isoformat(timespec="milliseconds"),
+        attendees=list(event.attendees),
     )
 
 

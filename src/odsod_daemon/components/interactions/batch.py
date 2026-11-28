@@ -1,9 +1,11 @@
 """One gated batch pass with crash recovery and ordered writes."""
 
+from collections.abc import Iterable
 from datetime import tzinfo
 from pathlib import Path
 
 from odsod_daemon.components.interactions.boundaries import Boundary, Record
+from odsod_daemon.components.interactions.calendar import match
 from odsod_daemon.components.interactions.config import InteractionsConfig
 from odsod_daemon.components.interactions.contract import (
     FinishedInteraction,
@@ -48,6 +50,7 @@ def process(
     roots: paths.Roots,
     host: str,
     zone: tzinfo,
+    calendar: Iterable[dict[str, object]] = (),
 ) -> None:
     directory = roots.state / "documents/interactions"
     # Names with and without a slug, and with a `-2` suffix.
@@ -65,7 +68,14 @@ def process(
         if skip(lines, config.skip_max_lines):
             outcome = "skipped"
         else:
-            meta = metadata(boundary, lines, events, host, zone)
+            meta = metadata(
+                boundary,
+                lines,
+                events,
+                host,
+                zone,
+                match(boundary, calendar, config),
+            )
             document = filename(boundary.start, host, meta.title, zone)
             base = Path(document).stem
             suffix = 2

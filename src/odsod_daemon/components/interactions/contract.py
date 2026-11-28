@@ -52,6 +52,18 @@ class FinishedInteraction(BaseModel):
     id: str
 
 
+class CalendarMatch(BaseModel):
+    """The matched calendar event in the document front matter."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    source: str
+    title: str
+    start: str
+    end: str
+    attendees: list[str] = []
+
+
 class InteractionDocument(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -63,8 +75,10 @@ class InteractionDocument(BaseModel):
     timezone: str
     meeting: MeetingInfo | None = None
     participants: list[str] = []
-    # The meeting title; null outside a meeting. The brain vault agent writes
-    # its own title and summary.
+    # The matched calendar event (ADR-0025), or null.
+    calendar: CalendarMatch | None = None
+    # The meeting title when it says something, else the calendar title; null
+    # when neither. The brain vault agent writes its own title and summary.
     title: str | None = None
 
 

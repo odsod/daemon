@@ -82,7 +82,7 @@ def test_needs_no_inference_host_or_mains(worker, monkeypatch):
 
 
 def test_bad_document_fails_once(worker, monkeypatch):
-    def bad(*args):
+    def bad(*args, **kwargs):
         raise ValueError("bad front matter\nhere")
 
     monkeypatch.setattr(service.batch, "process", bad)
@@ -138,6 +138,29 @@ def test_non_boundary_records_do_not_recompute(worker, monkeypatch):
         source = "text" if kind == "text" else "events/signals"
         worker.view.insert(source, dict(kind=kind, ts=clock.iso()))
         assert worker.pending()
+    # A calendar record titles a document; it never moves a boundary.
+    worker.view.insert("events/calendar", dict(kind="event", ts=clock.iso()))
+    assert worker.pending()
+
+
+def test_the_calendar_comes_from_the_base_root(temp_root):
+    """ADR-0024 and AC-21: every host root reads the base's calendar."""
+    base = paths.local_roots()
+    calendar = base.state / "events/calendar"
+    satellite = paths.Roots(
+        state=base.state / "hosts/laptop",
+        run=base.state / "hosts/laptop/run",
+        config=base.config,
+    )
+    with paths.host("laptop"):
+        view = service.View(
+            paths.roots(),
+            days=14,
+            calendar_dir=paths.local_roots().state / service.CALENDAR,
+        )
+    assert view.directory(service.CALENDAR) == calendar
+    assert view.directory("text") == satellite.state / "text"
+    assert calendar.exists() is False
 
 
 def test_done_interaction_across_retention_start_is_not_found_again(worker):
