@@ -202,7 +202,7 @@
       "actionId": ["kwin", "[odsod] agent-browser", "KWin", ""],
       "key": "Meta+1",
       "kind": "app",
-      "command": ["agent-browser-odsod"],
+      "command": ["agent-browser-chrome"],
       "resourceClass": "AgentBrowser"
     }
   ]
