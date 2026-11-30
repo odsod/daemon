@@ -189,6 +189,7 @@ precedence of states
 | `no-speaking-indicator` | pipeline | Warning  |
 | `calendar-unavailable`  | pipeline | Warning  |
 | `interactions-waiting`  | pipeline | Warning  |
+| `loop-stalled`          | services | Warning  |
 | `mute-failed`           | session  | Warning  |
 | `stale-mutes-cleared`   | session  | Warning  |
 | `keys-socket-missing`   | session  | Error    |

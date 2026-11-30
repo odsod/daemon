@@ -29,6 +29,7 @@ SEVERITY: dict[str, Severity] = {
     "no-speaking-indicator": "warning",
     "calendar-unavailable": "warning",
     "interactions-waiting": "warning",
+    "loop-stalled": "warning",
     "mute-failed": "warning",
     "stale-mutes-cleared": "warning",
     "sync-behind": "warning",

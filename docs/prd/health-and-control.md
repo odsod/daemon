@@ -32,6 +32,8 @@
   read for 1 h. A mic that gives only zeros shows Mic
   muted, as a hardware mute (`ambient-recording`). Error
   is for faults that stop recording, dictation or a service.
+- A service whose event loop is held for 1 s or more shows a Warning within
+  5 s.
 - A host runs a dev install → the tray shows a separate dev mark and
   `odsodctl status` shows `dev`. It is not a Warning, so the dev host does
   not live in Warning (owner decision, 2026-11-23).
@@ -132,6 +134,8 @@ to confirm. Detection times for silent mics and stalls are in the
     Warning. The reason names the calendar and the fix: unlock the wallet,
     store the address, or check the network. A read clears it at most 30 s
     later. _Check: system test._
+19. **AC-19** A service whose event loop is held for 1 s or more shows a
+    Warning within 5 s. _Check: component test._
 
 ## Boundaries
 
