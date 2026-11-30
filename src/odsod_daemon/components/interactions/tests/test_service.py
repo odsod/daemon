@@ -215,3 +215,80 @@ def test_old_summary_keys_still_load():
     loaded = InteractionsConfig.model_validate(old)
     assert loaded.skip_max_lines == 2
     assert "chunk_chars" not in loaded.model_dump()
+
+
+def test_load_reads_tomorrows_file(temp_root, monkeypatch):
+    """A file for today + 1 is still loaded, also in --once mode."""
+    from datetime import UTC, datetime
+
+    from odsod_daemon.lib import streams
+
+    now = datetime(2026, 11, 25, 23, 59, 59, tzinfo=UTC)
+    monkeypatch.setattr(service.clock, "utc_now", lambda: now)
+    streams.append(
+        streams.day_path(
+            paths.roots().state / "events/user", now.date() + timedelta(days=1)
+        ),
+        {"ts": "2026-11-26T00:00:01.000Z", "kind": "pin", "text": "hi"},
+    )
+    view = service.View(paths.roots(), days=14)
+    view.load()
+    assert len(view.data["events/user"]) == 1
+
+
+def test_step_reads_no_stream_globs(worker, monkeypatch):
+    """Done ids live in the view; a step reads at most today's two files."""
+    boundary = worker.pending()[0]
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("step read every stream file")
+
+    monkeypatch.setattr(service.batch, "records", unexpected)
+    assert worker.step()
+    assert boundary.id in worker.view.interactions
+
+
+def test_view_keeps_finished_and_interaction_ids(temp_root, monkeypatch):
+    """Done ids come from the streams, so a step never reads them all."""
+    from datetime import UTC, datetime
+
+    from odsod_daemon.lib import streams
+
+    now = datetime(2026, 11, 25, 12, tzinfo=UTC)
+    monkeypatch.setattr(service.clock, "utc_now", lambda: now)
+    streams.append(
+        streams.day_path(paths.roots().state / "finished/interactions", now.date()),
+        {
+            "ts": clock.iso(now),
+            "kind": "finished",
+            "document": "x.md",
+            "type": "interactions",
+            "id": "done",
+        },
+    )
+    streams.append(
+        streams.day_path(paths.roots().state / "interactions", now.date()),
+        {
+            "ts": clock.iso(now),
+            "kind": "interaction",
+            "id": "done",
+            "start": clock.iso(now),
+            "end": clock.iso(now),
+            "outcome": "ok",
+        },
+    )
+    view = service.View(paths.roots(), days=14)
+    view.load()
+    assert view.finished == {"done"}
+    assert view.interactions == {"done"}
+    view.insert(
+        "finished/interactions",
+        {
+            "ts": clock.iso(now),
+            "kind": "finished",
+            "document": "y.md",
+            "type": "interactions",
+            "id": "new",
+        },
+    )
+    assert "new" in view.finished

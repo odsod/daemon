@@ -10,9 +10,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import threading
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Iterable, Mapping
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -37,15 +38,62 @@ def append(path: Path, record: Mapping[str, Any]) -> None:
 
 
 # Day files are append-only, so read_day keeps what it parsed and reads only
-# the new bytes. Services re-read whole days about 30 times a second.
-_CACHE_SIZE = 64
-_cache: OrderedDict[Path, tuple[int, int, list[dict[str, Any]]]] = OrderedDict()
+# the new bytes. Services re-read whole days about 30 times a second, and a
+# segmentation thread reads beside the pipeline loop. One lock per file keeps
+# a cold parse from blocking a warm file in another thread.
+_CACHE_SIZE = 512
+_cache: OrderedDict[Path, tuple[int, int, tuple[dict[str, Any], ...]]] = OrderedDict()
+_lock = threading.Lock()
+_path_locks: dict[Path, threading.Lock] = {}
+
+
+def _path_lock(path: Path) -> threading.Lock:
+    with _lock:
+        lock = _path_locks.get(path)
+        if lock is None:
+            lock = _path_locks[path] = threading.Lock()
+        return lock
 
 
 def read_day(path: Path) -> list[dict[str, Any]]:
     """Read the complete lines of a day file."""
+    with _path_lock(path):
+        with _lock:
+            cached = _cache.get(path)
+            if cached is None:
+                inode, offset, records = None, 0, ()
+            else:
+                _cache.move_to_end(path)
+                inode, offset, records = cached
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            with _lock:
+                _cache.pop(path, None)
+            return []
+        if inode != stat.st_ino or stat.st_size < offset:
+            offset, records = 0, ()
+        if stat.st_size > offset:
+            try:
+                with path.open("rb") as handle:
+                    handle.seek(offset)
+                    data = handle.read(stat.st_size - offset)
+            except FileNotFoundError:
+                with _lock:
+                    _cache.pop(path, None)
+                return []
+            data = data[: data.rfind(b"\n") + 1]
+            offset += len(data)
+            records += tuple(
+                json.loads(raw) for raw in data.splitlines() if raw.strip()
+            )
+        with _lock:
+            _cache[path] = (stat.st_ino, offset, records)
+            _cache.move_to_end(path)
+            while len(_cache) > _CACHE_SIZE:
+                _cache.popitem(last=False)
     # Callers may change what they get: give each a copy of every record.
-    return [dict(record) for record in _records(path)]
+    return [dict(record) for record in records]
 
 
 # Where a reader of one file stopped: the file's inode and the byte offset
@@ -72,37 +120,68 @@ def read_new(
         offset = 0
     records: list[dict[str, Any]] = []
     if stat.st_size > offset:
-        with path.open("rb") as handle:
-            handle.seek(offset)
-            data = handle.read(stat.st_size - offset)
+        try:
+            with path.open("rb") as handle:
+                handle.seek(offset)
+                data = handle.read(stat.st_size - offset)
+        except FileNotFoundError:
+            # Removed between stat and open.
+            return [], None, cursor is not None
         data = data[: data.rfind(b"\n") + 1]
         offset += len(data)
         records = [json.loads(raw) for raw in data.splitlines() if raw.strip()]
     return records, (stat.st_ino, offset), reset
 
 
-def _records(path: Path) -> list[dict[str, Any]]:
-    try:
-        stat = path.stat()
-    except FileNotFoundError:
-        _cache.pop(path, None)
-        return []
-    inode, offset, records = _cache.pop(path, (stat.st_ino, 0, []))
-    if inode != stat.st_ino or stat.st_size < offset:
-        offset, records = 0, []
-    if stat.st_size > offset:
-        with path.open("rb") as handle:
-            handle.seek(offset)
-            data = handle.read(stat.st_size - offset)
-        data = data[: data.rfind(b"\n") + 1]
-        offset += len(data)
-        for raw in data.splitlines():
-            if raw.strip():
-                records.append(json.loads(raw))
-    _cache[path] = (stat.st_ino, offset, records)
-    while len(_cache) > _CACHE_SIZE:
-        _cache.popitem(last=False)
-    return records
+class Window:
+    """The records of some stream directories over the last days.
+
+    ``read`` returns only the records added since the last read. A new UTC day
+    or a replaced file resets the window: then ``read`` returns every record
+    of the new window again, and ``records`` holds just that window.
+    """
+
+    def __init__(self, directories: Iterable[Path], days: int) -> None:
+        self.directories = list(dict.fromkeys(directories))
+        self.days = days
+        self.records: dict[Path, list[dict[str, Any]]] = {
+            directory: [] for directory in self.directories
+        }
+        self._window: tuple[date, date] | None = None
+        self._cursors: dict[Path, Cursor | None] = {}
+
+    def read(self, now: datetime) -> tuple[dict[Path, list[dict[str, Any]]], bool]:
+        """The new records per directory, and whether the window reset."""
+        window = (now.date() - timedelta(days=self.days), now.date())
+        reset = window != self._window
+        while True:
+            if reset:
+                self._window = window
+                self._cursors.clear()
+            new: dict[Path, list[dict[str, Any]]] = {
+                directory: [] for directory in self.directories
+            }
+            replaced = False
+            for directory in self.directories:
+                day = window[0]
+                while day <= window[1]:
+                    path = day_path(directory, day)
+                    records, self._cursors[path], changed = read_new(
+                        path, self._cursors.get(path)
+                    )
+                    replaced |= changed
+                    new[directory] += records
+                    day += timedelta(days=1)
+            if not replaced:
+                break
+            # A file was replaced or truncated: read the whole window again.
+            reset = True
+        if reset:
+            self.records = new
+        else:
+            for directory, records in new.items():
+                self.records[directory] += records
+        return new, reset
 
 
 def read_days(directory: Path, start: date, end: date) -> list[dict[str, Any]]:

@@ -51,6 +51,7 @@ def process(
     host: str,
     zone: tzinfo,
     calendar: Iterable[dict[str, object]] = (),
+    done: set[str] | None = None,
 ) -> None:
     directory = roots.state / "documents/interactions"
     # Names with and without a slug, and with a `-2` suffix.
@@ -86,7 +87,9 @@ def process(
             documents.write(directory / document, render(meta, title, lines, zone))
     if document is not None:
         finished = roots.state / "finished/interactions"
-        if not any(r["id"] == boundary.id for r in records(finished)):
+        if done is None:
+            done = {r["id"] for r in records(finished)}
+        if boundary.id not in done:
             append(
                 finished,
                 FinishedInteraction(

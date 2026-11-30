@@ -16,7 +16,7 @@ from odsod_daemon.components.transcription.host import (
     fingerprint,
 )
 from odsod_daemon.components.transcription.presence import presence
-from odsod_daemon.components.transcription.queue import Inbox, pending, records
+from odsod_daemon.components.transcription.queue import Backlog, Inbox
 from odsod_daemon.components.transcription.request import fields, wav
 from odsod_daemon.lib import audio, clock, config, inference, paths, power, streams
 from odsod_daemon.lib import glossary as lib_glossary
@@ -57,6 +57,7 @@ async def transcribe(
     *,
     once: bool,
     before_request: Callable[[], Awaitable[None]] | None = None,
+    client: inference.WhisperClient | None = None,
 ) -> AsrRecord:
     roots = paths.roots()
     dic = record["channel"] == "dic"
@@ -103,15 +104,16 @@ async def transcribe(
         if not present:
             result.outcome = "empty"
             return result
-    client = inference.WhisperClient(
-        url,
-        timeout_s=speech.dictation.timeout_s if dic else 60,
-    )
+    timeout_s = speech.dictation.timeout_s if dic else 60
+    owned = client is None
+    client = client or inference.WhisperClient(url, timeout_s=timeout_s)
     encoded = wav(pcm)
     began = clock.monotonic()
     try:
         response, attempts = await host.call(
-            lambda: client.transcribe(encoded, fields=request_fields),
+            lambda: client.transcribe(
+                encoded, fields=request_fields, timeout_s=timeout_s
+            ),
             attempts=speech.attempts,
             once=once,
             before_request=before_request,
@@ -125,7 +127,9 @@ async def transcribe(
         ):
             request_fields["language"] = speech.ambient.fallback_language
             response, attempts = await host.call(
-                lambda: client.transcribe(encoded, fields=request_fields),
+                lambda: client.transcribe(
+                    encoded, fields=request_fields, timeout_s=timeout_s
+                ),
                 attempts=speech.attempts,
                 once=once,
                 before_request=before_request,
@@ -149,6 +153,9 @@ async def transcribe(
             str(error),
             error.attempts,
         )
+    finally:
+        if owned:
+            await client.aclose()
     result.ms = round((clock.monotonic() - began) * 1000)
     result.ts = clock.iso()
     return result
@@ -206,34 +213,48 @@ async def serve(
             result.model_dump(mode="json"),
         )
 
-    dictation = [d for d in inputs if d.name == "dictation"]
+    backlog = Backlog(inputs, output, days=config.load_common().retention_days)
+    client = inference.WhisperClient(getattr(config.load_common().inference, key))
 
     async def dictation_first() -> None:
         # Recheck before retries and the fallback request, not just on dequeue.
         await wait_for_power()
-        while dictation and (todo := pending(records(dictation[0]), records(output))):
+        while (todo := backlog.read(clock.utc_now())) and todo[0]["channel"] == "dic":
             append(
                 await transcribe(
-                    todo[0], speech, host, once=once, before_request=wait_for_power
+                    todo[0],
+                    speech,
+                    host,
+                    once=once,
+                    before_request=wait_for_power,
+                    client=client,
                 )
             )
         await wait_for_power()
 
-    async with Inbox(inputs) as inbox:
-        while True:
-            inbox.prepare()
-            todo = pending(
-                [r for directory in inputs for r in records(directory)], records(output)
-            )
-            if not todo:
-                if once:
-                    return
-                await inbox.wait()
-                continue
-            await wait_for_power()
-            before = wait_for_power if todo[0]["channel"] == "dic" else dictation_first
-            append(
-                await transcribe(
-                    todo[0], speech, host, once=once, before_request=before
+    try:
+        async with Inbox(inputs) as inbox:
+            while True:
+                inbox.prepare()
+                todo = backlog.read(clock.utc_now())
+                if not todo:
+                    if once:
+                        return
+                    await inbox.wait()
+                    continue
+                await wait_for_power()
+                before = (
+                    wait_for_power if todo[0]["channel"] == "dic" else dictation_first
                 )
-            )
+                append(
+                    await transcribe(
+                        todo[0],
+                        speech,
+                        host,
+                        once=once,
+                        before_request=before,
+                        client=client,
+                    )
+                )
+    finally:
+        await client.aclose()

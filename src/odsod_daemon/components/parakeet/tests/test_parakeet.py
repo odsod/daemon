@@ -73,8 +73,7 @@ async def test_whisper_client_gets_text_from_the_endpoint():
         return "Hello there."
 
     server, url = await serve(transcribe)
-    async with server:
-        client = inference.WhisperClient(url, timeout_s=5)
+    async with server, inference.WhisperClient(url, timeout_s=5) as client:
         reply = await client.transcribe(wav(), fields={"language": "en"})
     assert reply.text == "Hello there." and reply.language == "en"
     assert (reply.model_extra or {})["model"] == model.NAME and seen == [8000]

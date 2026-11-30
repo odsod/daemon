@@ -416,3 +416,32 @@ async def test_dictation_drops_fillers_before_and_without_the_llm(
     assert ambient.outcome != "empty"
     only = await cleanup(asr("dic", "Uh, um."), Speech(), Host("llama"), once=True)
     assert only.outcome == "empty"
+
+
+async def test_a_lane_makes_one_llama_client_for_many_items(temp_root, monkeypatch):
+    """One pool per lane, not one per utterance (review U2, finding 2)."""
+    from odsod_daemon.components.cleanup.worker import lane
+
+    setup_audio(temp_root)
+    created = []
+    real_init = inference.LlamaClient.__init__
+
+    def counting(self, *args, **kwargs):
+        created.append(1)
+        real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(inference.LlamaClient, "__init__", counting)
+
+    async def complete(self, *args, **kwargs):
+        return "How many people live here?"
+
+    monkeypatch.setattr(inference.LlamaClient, "complete", complete)
+    source = temp_root / "state/asr/whisper"
+    now = clock.utc_now()
+    for ident in ("one", "two"):
+        streams.append(
+            streams.day_path(source, now.date()),
+            {**asr(ident=ident), "start": clock.iso(now), "end": clock.iso(now)},
+        )
+    await lane(Speech(), False, once=True)
+    assert len(created) == 1

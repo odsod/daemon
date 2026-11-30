@@ -144,6 +144,24 @@ class WhisperClient:
     def __init__(self, url: str, *, timeout_s: float = 60.0) -> None:
         self.url = check_url(url)
         self.timeout_s = timeout_s
+        self._http: httpx.AsyncClient | None = None
+
+    def client(self) -> httpx.AsyncClient:
+        """The HTTP client of this object, made on first use."""
+        if self._http is None:
+            self._http = httpx.AsyncClient()
+        return self._http
+
+    async def aclose(self) -> None:
+        if self._http is not None:
+            await self._http.aclose()
+            self._http = None
+
+    async def __aenter__(self) -> WhisperClient:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        await self.aclose()
 
     async def transcribe(
         self,
@@ -151,16 +169,17 @@ class WhisperClient:
         *,
         filename: str = "audio.wav",
         fields: Mapping[str, str] | None = None,
+        timeout_s: float | None = None,
     ) -> WhisperResponse:
         data = dict(fields or {})
-        async with httpx.AsyncClient(timeout=self.timeout_s) as client:
-            response = await client.post(
-                self.url,
-                files={"file": (filename, audio, "audio/wav")},
-                data=data,
-            )
-            response.raise_for_status()
-            return WhisperResponse.model_validate(response.json())
+        response = await self.client().post(
+            self.url,
+            files={"file": (filename, audio, "audio/wav")},
+            data=data,
+            timeout=self.timeout_s if timeout_s is None else timeout_s,
+        )
+        response.raise_for_status()
+        return WhisperResponse.model_validate(response.json())
 
 
 class LlamaClient:
@@ -174,6 +193,24 @@ class LlamaClient:
         self.url = check_url(url)
         self.model = model
         self.timeout_s = timeout_s
+        self._http: httpx.AsyncClient | None = None
+
+    def client(self) -> httpx.AsyncClient:
+        """The HTTP client of this object, made on first use."""
+        if self._http is None:
+            self._http = httpx.AsyncClient()
+        return self._http
+
+    async def aclose(self) -> None:
+        if self._http is not None:
+            await self._http.aclose()
+            self._http = None
+
+    async def __aenter__(self) -> LlamaClient:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        await self.aclose()
 
     async def complete(
         self,
@@ -194,10 +231,11 @@ class LlamaClient:
             "temperature": temperature,
             "chat_template_kwargs": {"enable_thinking": False},
         }
-        async with httpx.AsyncClient(timeout=self.timeout_s) as client:
-            response = await client.post(self.url, json=payload)
-            response.raise_for_status()
-            parsed = ChatResponse.model_validate(response.json())
+        response = await self.client().post(
+            self.url, json=payload, timeout=self.timeout_s
+        )
+        response.raise_for_status()
+        parsed = ChatResponse.model_validate(response.json())
         return parsed.choices[0].message.content
 
 

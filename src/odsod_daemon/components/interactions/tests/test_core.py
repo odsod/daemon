@@ -476,3 +476,19 @@ def test_first_interaction_of_a_meeting_starts_at_the_meeting_start():
     assert first.id == "20261123T100200.000Z"
     later = NOW + timedelta(seconds=400)
     assert _meta(second, []).start == later.isoformat(timespec="milliseconds")
+
+
+def test_reversed_times_are_an_empty_range():
+    """The list scan saw an empty (start, until] range when start > until."""
+    from odsod_daemon.components.interactions.boundaries import Timeline
+
+    events = [
+        event("meeting-start", -60, platform="meet", code="x"),
+        event("meeting-end", -20, platform="meet", code="x"),
+        event("meeting-start", -10, platform="meet", code="x"),
+    ]
+    timeline = Timeline(events)
+    earlier = NOW - timedelta(seconds=30)
+    later = NOW
+    assert timeline.same_meeting_open(later, earlier) is True
+    assert timeline.change(later, earlier) is None
