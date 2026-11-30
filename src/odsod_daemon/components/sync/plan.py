@@ -2,27 +2,18 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
-from odsod_daemon.lib import paths
+from odsod_daemon.lib import paths, ssh
 
 # Dictation ranges and holds go first, so the base never cuts their audio as
 # ambient speech before it knows of them.
 FIRST = ("events", "utterances/dictation")
 
 
-def ssh(control: Path) -> str:
-    return (
-        "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=auto"
-        f" -o ControlPersist=60 -o ControlPath={control}"
-    )
-
-
 def commands(
     roots: paths.Roots, host: str, base: str, remote_state: str
 ) -> list[list[str]]:
     target = f"{base}:{remote_state}/{paths.HOSTS}/{paths.check_host(host)}/"
-    shell = ssh(roots.run / "sync-ssh")
+    shell = ssh.command(roots.run / "sync-ssh")
     # --append sends only bytes past the copy's end: streams and hour files
     # only grow (ADR-0003).
     rsync = ["rsync", "--recursive", "--times", "--append", "--mkpath", "-e", shell]

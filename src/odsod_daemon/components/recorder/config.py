@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field, field_validator
 
+from odsod_daemon.components.recorder.profiles import PROFILES
 from odsod_daemon.lib import paths
 
 
@@ -16,6 +17,13 @@ class Device(BaseModel):
     @classmethod
     def _check_name(cls, value: str) -> str:
         return paths.check_host(value)
+
+    @field_validator("profile")
+    @classmethod
+    def _check_profile(cls, value: str) -> str:
+        if value not in PROFILES:
+            raise ValueError(f"unknown profile: {value!r}")
+        return value
 
 
 class RecorderConfig(BaseModel):
