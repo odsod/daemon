@@ -1,0 +1,22 @@
+// Allow the owner to mount, unmount and power off a set-up recorder
+// (ADR-0026 "Outside dependencies"). Any other disk keeps the default rules.
+polkit.addRule(function(action, subject) {
+    var actions = [
+        "org.freedesktop.udisks2.filesystem-mount",
+        "org.freedesktop.udisks2.filesystem-mount-other-seat",
+        "org.freedesktop.udisks2.filesystem-unmount-others",
+        "org.freedesktop.udisks2.power-off-drive",
+        "org.freedesktop.udisks2.power-off-drive-other-seat"
+    ];
+    if (actions.indexOf(action.id) < 0) {
+        return null;
+    }
+    if (subject.user !== {{owner}}) {
+        return null;
+    }
+    var serials = {{serials}};
+    if (serials.indexOf(action.lookup("drive.serial")) >= 0) {
+        return polkit.Result.YES;
+    }
+    return null;
+});

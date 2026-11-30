@@ -16,7 +16,7 @@ from odsod_daemon.components.health.config import ControlConfig
 from odsod_daemon.components.health.contract import Backlog, Reason, Severity
 from odsod_daemon.components.install.contract import InstallRecord, PreviousCommit
 from odsod_daemon.components.servers.contract import Inference
-from odsod_daemon.lib import audio, clock, config, documents, paths, systemd
+from odsod_daemon.lib import audio, clock, config, documents, paths, streams, systemd
 
 SEVERITY: dict[str, Severity] = {
     "capture-stalled": "error",
@@ -33,6 +33,10 @@ SEVERITY: dict[str, Severity] = {
     "mute-failed": "warning",
     "stale-mutes-cleared": "warning",
     "sync-behind": "warning",
+    "recorder-mount": "error",
+    "recorder-file": "warning",
+    "recorder-clock": "warning",
+    "recorder-disk": "error",
 }
 
 
@@ -60,6 +64,8 @@ class Snapshot:
     previous: PreviousCommit | None = None
     # Each configured calendar source and its state, in config order.
     calendar: dict[str, str] = field(default_factory=dict)
+    # Each recorder host root and its last imported ts, or None.
+    recorders: dict[str, str | None] = field(default_factory=dict)
 
 
 def optional(path):
@@ -214,7 +220,25 @@ async def gather(
     previous = optional(roots.state / "install/previous-commit")
     result.install = InstallRecord.model_validate(current) if current else None
     result.previous = PreviousCommit.model_validate(previous) if previous else None
+    result.recorders = recorder_imports(roots)
     return result
+
+
+def recorder_imports(roots: paths.Roots) -> dict[str, str | None]:
+    """The last ``imported`` ts of each recorder host root (ADR-0026)."""
+    found: dict[str, str | None] = {}
+    for host in paths.satellites(state=roots.state):
+        directory = roots.state / paths.HOSTS / host / "events/recorder"
+        if not directory.is_dir():
+            continue
+        stamps = [
+            record["ts"]
+            for path in sorted(directory.glob("*.jsonl"))
+            for record in streams.read_day(path)
+            if record.get("kind") == "imported" and isinstance(record.get("ts"), str)
+        ]
+        found[host] = max(stamps, key=clock.parse_iso) if stamps else None
+    return found
 
 
 def timestamp(state: systemd.UnitState | None) -> str:

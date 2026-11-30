@@ -4,7 +4,8 @@
 - Updated: 2026-11-28
 - Design: [ADR-0004](../adr/0004-orchestration-with-systemd.md),
   [ADR-0005](../adr/0005-components-and-implementation.md),
-  [ADR-0025](../adr/0025-calendar.md)
+  [ADR-0025](../adr/0025-calendar.md),
+  [ADR-0026](../adr/0026-portable-recorder.md)
 
 ## Problem
 
@@ -37,6 +38,8 @@
 - A host runs a dev install → the tray shows a separate dev mark and
   `odsodctl status` shows `dev`. It is not a Warning, so the dev host does
   not live in Warning (owner decision, 2026-11-23).
+- A recorder fault shows as Warning or Error, and `odsodctl status` shows
+  the last import of each recorder (ADR-0026).
 - Owner opens the tray → sees the reason for a Warning or an Error in plain
   words, since when, and the command that fixes it. Below them is a check
   item "Recording": checked while recording, unchecked with the pause time

@@ -6,7 +6,8 @@
   [ADR-0020](../adr/0020-hot-deploy.md),
   [ADR-0023](../adr/0023-inference-servers.md),
   [ADR-0004](../adr/0004-orchestration-with-systemd.md),
-  [ADR-0025](../adr/0025-calendar.md)
+  [ADR-0025](../adr/0025-calendar.md),
+  [ADR-0026](../adr/0026-portable-recorder.md)
 
 ## Problem
 
@@ -54,6 +55,8 @@
   model reloads.
 - The first `daemon:setup` replaces the old remapper, KWin script and D-Bus
   service from the `machine` repo in one step, with no step by the owner.
+- A host with a set-up recorder → `sudo odsodctl install --system` writes a
+  polkit rule for those serials only; no devices writes no rule.
 
 ### When something fails
 

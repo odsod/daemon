@@ -24,6 +24,8 @@ def render(report: StatusReport) -> str:
     if report.calendar:
         states = ", ".join(f"{name} {state}" for name, state in report.calendar.items())
         lines.append(f"calendar: {states}")
+    for name, last in (report.recorders or {}).items():
+        lines.append(f"recorder {name}: last import {last or 'none'}")
     for channel, newest in report.newest_audio.items():
         lines.append(f"newest audio {channel}: {newest or 'none'}")
     lines.extend(
