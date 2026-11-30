@@ -148,3 +148,48 @@ def test_read_day_rereads_a_replaced_file(tmp_path: Path) -> None:
     assert streams.read_day(path) == []
     streams.append(path, {"n": 2})
     assert streams.read_day(path) == [{"n": 2}]
+
+
+def test_read_new_gives_records_after_cursor(tmp_path: Path) -> None:
+    path = tmp_path / "day.jsonl"
+    assert streams.read_new(path, None) == ([], None, False)
+    for n in range(3):
+        streams.append(path, {"n": n})
+    with path.open("ab") as handle:
+        handle.write(b'{"n": 3')
+    records, cursor, reset = streams.read_new(path, None)
+    assert records == [{"n": 0}, {"n": 1}, {"n": 2}]
+    assert not reset
+    with path.open("ab") as handle:
+        handle.write(b"}\n")
+    records, cursor, reset = streams.read_new(path, cursor)
+    assert (records, reset) == ([{"n": 3}], False)
+    assert streams.read_new(path, cursor) == ([], cursor, False)
+
+
+def test_read_new_starts_again_when_file_is_replaced(tmp_path: Path) -> None:
+    path = tmp_path / "day.jsonl"
+    for n in range(3):
+        streams.append(path, {"n": n})
+    _, cursor, _ = streams.read_new(path, None)
+    replacement = tmp_path / "new.jsonl"
+    streams.append(replacement, {"n": 10})
+    replacement.replace(path)
+    assert streams.read_new(path, cursor)[0::2] == ([{"n": 10}], True)
+
+
+def test_read_new_starts_again_when_file_is_truncated(tmp_path: Path) -> None:
+    path = tmp_path / "day.jsonl"
+    for n in range(3):
+        streams.append(path, {"n": n})
+    _, cursor, _ = streams.read_new(path, None)
+    path.write_text('{"n": 10}\n')
+    assert streams.read_new(path, cursor)[0::2] == ([{"n": 10}], True)
+
+
+def test_read_new_resets_when_file_is_removed(tmp_path: Path) -> None:
+    path = tmp_path / "day.jsonl"
+    streams.append(path, {"n": 0})
+    _, cursor, _ = streams.read_new(path, None)
+    path.unlink()
+    assert streams.read_new(path, cursor) == ([], None, True)
