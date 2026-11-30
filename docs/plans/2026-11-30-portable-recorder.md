@@ -1,0 +1,95 @@
+# Plan: Portable recorder
+
+- Status: Active
+- Depends on: [speech service](2026-11-30-speech-service.md)
+- Design: [ADR-0026](../adr/0026-portable-recorder.md),
+  [ADR-0024](../adr/0024-base-and-satellites.md),
+  [`portable-recorder` PRD](../prd/portable-recorder.md)
+
+## Goal
+
+- A set-up recorder plugged into the base or a satellite has its
+  recordings placed in `state/hosts/<name>/` on the base, deleted from the
+  device, and the device ejected, with no owner step.
+- The recorder's talks reach the transcript and interaction documents at
+  the recorder's times.
+
+## Scope
+
+- In: component `recorder` (place, device, profiles, service),
+  transcript and interactions for host roots with only `mic`, the polkit
+  rule in `install --system`, faults and status.
+- Out: other recorder models, MP3 tests beyond the length read, a
+  priority queue for whisper (ADR-0026 "Load on the base"), push, PR and
+  deploy.
+
+## Steps
+
+### R1: `place`, base side
+
+- `components/recorder/`: `__init__.py`, `contract.py` (`Recording`,
+  `PlaceResult`, `Imported`, `Skipped`), `config.py` (`devices`), `place.py`,
+  `cli.py`. Register `odsodctl recorder` in `cli.py`.
+- `place.py`: ADR-0026 "The `place` command", steps 1-5. Write with the
+  capture writer pattern (`capture/writer.py`, `lib/audio.hour_file`),
+  forward only. `start` and `stop` per ADR-0026 "Writes".
+- Tests first: tone stdin → offsets, holes, records; each skip; short
+  stream exits 1 with no record; retry after a crash before step 5 → same
+  bytes, one `imported`; third call `done` (AC-4, AC-5, AC-8).
+
+### R2: host roots with only `mic`
+
+- ADR-0026 "Channels of a host root": one helper gives a root's channels
+  from the folders under `audio/`; transcript (`days.finish`,
+  `echo.decide`) and interactions (`boundaries` horizon) use it.
+- `transcript/gaps.py`: cause `recorder` for `stop` with
+  `reason: recorder`.
+- Segmentation: jump over missing hour files in a hole (ADR-0026 "Load
+  on the base").
+- Tests first: a mic-only root with two recordings → the day finishes
+  with no hold, a gap line between them, the last interaction closes
+  (AC-10). Existing tests stay the same.
+- Review: Neon on R1 and R2, then a fix cycle.
+
+### R3: device side
+
+- `udisks.py`: a small protocol and a `dbus-fast` system-bus version
+  (ADR-0026 "Find").
+- `profiles.py`: `philips-dvt` (ADR-0026 "Profiles").
+- `service.py`: ADR-0026 "Run, on the host with the recorder". On a
+  satellite, `ssh` with the options of `sync/plan.py`. Faults per
+  ADR-0026 "Failure modes".
+- `services/pipeline.py`: `recorder` in `COMPONENTS` and `SATELLITE`.
+- Tests first: fake udisks; an unknown serial is never mounted (AC-6);
+  fixture WAV in a fake mount, `place` in process; files go only after
+  `placed` or `done`; a failed `place` deletes nothing (AC-3).
+
+### R4: install, health, status
+
+- `install --system`: polkit rule from the owner's config serials; no
+  rule with no devices.
+- `health/snapshot.py` `SEVERITY`: the four codes; ADR-0010 fault table.
+- Recorder root backlog fault only when the backlog has not shrunk for
+  10 min.
+- `odsodctl status`: last `imported` time per recorder root.
+- `install-and-upgrade` and `health-and-control` PRDs: one line each.
+- Review: Neon on R3 and R4, then a fix cycle.
+
+### R5: hardware test (orchestrator and owner)
+
+- Install on the desktop (dev install or merged PR, owner's choice), the
+  config entry, `sudo odsodctl install --system`, plug in.
+- Then the laptop over SSH.
+
+## Done when
+
+- `mise run build` passes.
+- System test: fake mount and fixture WAV → `recorder` run → `place` →
+  `odsodctl run speech --once` and `run pipeline --once` with fake
+  inference servers → transcript lines at the recording times and a
+  finished day.
+- R5: AC-1, AC-2 and AC-9 checked on the desktop and the laptop.
+
+## Progress log
+
+- 2026-11-30: plan made. ADR-0026 Accepted.
