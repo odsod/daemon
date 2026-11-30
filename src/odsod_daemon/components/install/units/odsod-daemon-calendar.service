@@ -1,0 +1,7 @@
+[Unit]
+Description=odsod daemon calendar
+OnFailure=odsod-daemon-notify@%n.service
+
+[Service]
+Type=oneshot
+ExecStart={{odsodctl}} run calendar --once

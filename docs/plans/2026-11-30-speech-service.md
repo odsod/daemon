@@ -1,6 +1,6 @@
 # Plan: Speech service
 
-- Status: Active
+- Status: Done 2026-11-30
 - Depends on: [loop-lag check](2026-11-30-loop-lag.md)
 - Design: [ADR-0027](../adr/0027-speech-service.md)
 
@@ -57,3 +57,9 @@
 ## Progress log
 
 - 2026-11-30: plan made from ADR-0027.
+- 2026-11-30: steps 1-8 done. Speech components run in `speech`, batch
+  components in `pipeline`, and the calendar from a timer. Health moved to
+  `speech.json` and `calendar.json`. `mise run build` passes. In a temp
+  root, `run speech` and `run pipeline` ran 10 s without errors,
+  `run calendar --once` exited 0, and install rendered the speech unit and
+  the calendar timer with both in the target.

@@ -18,7 +18,7 @@ FETCH_RETRY_MAX_S = 600
 
 
 def health(key: str, message: str | None) -> None:
-    file = healthfile.HealthFile(paths.roots().run / "health/pipeline.json", "pipeline")
+    file = healthfile.HealthFile(paths.roots().run / "health/speech.json", "speech")
     if message is None:
         file.clear(CODE, key=key)
     else:

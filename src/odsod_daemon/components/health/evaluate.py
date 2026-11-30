@@ -25,6 +25,7 @@ def evaluate(snapshot: Snapshot, config: ControlConfig) -> StatusReport:
             graphical=snapshot.graphical,
             paused=snapshot.paused_since is not None,
             inference=snapshot.inference,
+            satellite=snapshot.satellite,
         )
         services.append(
             ServiceState(
@@ -58,6 +59,25 @@ def evaluate(snapshot: Snapshot, config: ControlConfig) -> StatusReport:
                     fix=units.fix(name),
                 )
             )
+    calendar_service = snapshot.units.get("calendar-service")
+    if (
+        calendar_service is not None
+        and calendar_service.active_state == "failed"
+        and not any(
+            reason.service == "calendar" and reason.code == "unit-failed"
+            for reason in reasons
+        )
+    ):
+        reasons.append(
+            Reason(
+                code="unit-failed",
+                severity="error",
+                service="calendar",
+                since=timestamp(calendar_service),
+                message="The calendar unit is failed.",
+                fix=f"systemctl --user restart {units.CALENDAR_SERVICE}",
+            )
+        )
     capture = snapshot.units.get("capture")
     if capture is not None and capture.active_state == "active":
         for channel in ("mic", "sys"):
@@ -90,7 +110,7 @@ def evaluate(snapshot: Snapshot, config: ControlConfig) -> StatusReport:
             Reason(
                 code="backlog",
                 severity="warning",
-                service="pipeline",
+                service="speech",
                 since=snapshot.oldest_end,
                 message=(
                     f"The backlog holds {snapshot.backlog.count} utterances "

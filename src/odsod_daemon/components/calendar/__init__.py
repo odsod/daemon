@@ -2,7 +2,7 @@
 
 SUBSYSTEM: calendar
 Reads: the Secret Service, the iCal feeds, events/calendar.
-Writes: events/calendar, run/health/pipeline.json.
+Writes: events/calendar, run/health/calendar.json.
 ADR: docs/adr/0025-calendar.md
 """
 

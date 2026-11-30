@@ -214,7 +214,9 @@ def test_control_status_fourteen_day_backlog_under_one_second(control):
         root / "systemctl.json",
         {
             "graphical-session.target": "inactive",
+            "odsod-daemon-speech.service": "active",
             "odsod-daemon-pipeline.service": "active",
+            "odsod-daemon-calendar.timer": "active",
         },
     )
     for day in range(14):

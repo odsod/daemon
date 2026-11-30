@@ -9,9 +9,12 @@ def test_shipped_templates(tmp_path: Path):
     assert set(files) == {
         *render.SUPPORT,
         "odsod-daemon-capture.service",
+        "odsod-daemon-speech.service",
         "odsod-daemon-pipeline.service",
         "odsod-daemon-session.service",
         "odsod-daemon-tray.service",
+        "odsod-daemon-calendar.service",
+        "odsod-daemon-calendar.timer",
         render.DBUS,
     }
     capture = files["odsod-daemon-capture.service"]
@@ -19,7 +22,11 @@ def test_shipped_templates(tmp_path: Path):
     assert 'ExecStart="/opt/my app/odsodctl" run capture' in capture
     assert "WatchdogSec=30" in capture
     assert "WantedBy=graphical-session.target" in capture
-    assert "odsod-daemon-pipeline.service" in files["odsod-daemon.target"]
+    target = files["odsod-daemon.target"]
+    assert "odsod-daemon-pipeline.service" in target
+    assert "odsod-daemon-speech.service" in target
+    assert "odsod-daemon-calendar.timer" in target
+    assert "OnUnitActiveSec=300s" in files["odsod-daemon-calendar.timer"]
     for name, text in files.items():
         assert "{{" not in text
         assert "EnvironmentFile=" not in text
@@ -77,3 +84,31 @@ def test_server_units_carry_the_command_line(tmp_path: Path):
         assert "Restart=on-failure" in text
         assert "RestartSec=5" in text
         assert "OnFailure=odsod-daemon-notify@%n.service" in text
+
+
+def test_calendar_units_are_base_only(tmp_path: Path):
+    files = {
+        p.name: text
+        for p, text in render.render(
+            Path("/bin/true"), {"HOME": str(tmp_path)}, base=False
+        ).items()
+    }
+    assert "odsod-daemon-calendar.timer" not in files
+    assert "odsod-daemon-calendar.service" not in files
+    assert "odsod-daemon-speech.service" in files
+    assert "odsod-daemon-calendar.timer" not in files["odsod-daemon.target"]
+    assert "odsod-daemon-speech.service" in files["odsod-daemon.target"]
+
+
+def test_calendar_timer_uses_the_config_interval(tmp_path: Path):
+    files = {
+        p.name: text
+        for p, text in render.render(
+            Path("/bin/true"), {"HOME": str(tmp_path)}, calendar_poll_s=120
+        ).items()
+    }
+    timer = files["odsod-daemon-calendar.timer"]
+    assert "OnUnitActiveSec=120s" in timer
+    assert "OnStartupSec=1min" in timer
+    assert "OnBootSec" not in timer
+    assert "Persistent=true" not in timer

@@ -52,7 +52,7 @@ def fault_kind(error: Exception) -> str:
 
 def health(key: str, *, down: bool, since: str | None = None) -> None:
     # Decide from the file: another lane or a later --once run may own the fault.
-    file = healthfile.HealthFile(paths.roots().run / "health/pipeline.json", "pipeline")
+    file = healthfile.HealthFile(paths.roots().run / "health/speech.json", "speech")
     if down:
         if any(fault.code == CODE and fault.key == key for fault in file.faults):
             return

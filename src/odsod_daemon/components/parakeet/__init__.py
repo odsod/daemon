@@ -2,7 +2,7 @@
 
 SUBSYSTEM: speech
 Reads: speech config, state/models/parakeet-tdt-0.6b-v2.
-Writes: state/models/parakeet-tdt-0.6b-v2, run/health/pipeline.json.
+Writes: state/models/parakeet-tdt-0.6b-v2, run/health/speech.json.
 ADR: docs/adr/0022-dictation-asr.md
 """
 

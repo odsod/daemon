@@ -1,7 +1,7 @@
 """Poll the iCal feeds, write ``events/calendar/``, and report the Warning.
 
 Only this module writes ``events/calendar/``. Only the health fault goes to
-``run/health/pipeline.json``. Each source keeps its own last state on any
+``run/health/calendar.json``. Each source keeps its own last state on any
 failure, and the URL never reaches a log or a record (ADR-0025 "Failure
 modes").
 """
@@ -16,11 +16,12 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
 import httpx
+from pydantic import BaseModel, Field
 
 from odsod_daemon.components.calendar import diff, feed, wallet
 from odsod_daemon.components.calendar.config import CalendarConfig, CalendarSource
 from odsod_daemon.components.calendar.contract import CalendarEvent
-from odsod_daemon.lib import clock, healthfile, paths, streams
+from odsod_daemon.lib import clock, documents, healthfile, paths, streams
 
 log = logging.getLogger(__name__)
 
@@ -29,8 +30,9 @@ log = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
-SERVICE = "pipeline"
+SERVICE = "calendar"
 UNAVAILABLE = "calendar-unavailable"
+STATE_FILE = "calendar-state.json"
 FETCH_TIMEOUT_S = 30.0
 
 Lookup = Callable[[str], wallet.Secret]
@@ -40,6 +42,13 @@ Lookup = Callable[[str], wallet.Secret]
 class _Failure:
     reason: str
     fix: str | None = None
+
+
+class _State(BaseModel):
+    """Per-source fetch state across one-shot runs (run/calendar-state.json)."""
+
+    since: dict[str, float] = Field(default_factory=dict)
+    failing: dict[str, str] = Field(default_factory=dict)
 
 
 PARSE = _Failure("bad feed")
@@ -109,6 +118,7 @@ class Calendar:
         self.lookup = lookup or wallet.lookup
         self.stream_dir = self.roots.state / "events" / "calendar"
         self.health_path = self.roots.run / "health" / f"{SERVICE}.json"
+        self.state_path = self.roots.run / STATE_FILE
         # The last record of each occurrence, per source name.
         self.state: dict[str, dict[diff.Key, CalendarEvent]] = {}
         # The last successful fetch of each source, by name.
@@ -133,13 +143,25 @@ class Calendar:
             streams.read_days(self.stream_dir, first, day)
         ).items():
             self.state.setdefault(event.source, {})[key] = event
-        self.since = {source.name: moment for source in self.config.sources}
+        saved = self._load_state()
+        configured = {source.name for source in self.config.sources}
+        self.since = {
+            source.name: saved.since.get(source.name, moment)
+            for source in self.config.sources
+        }
+        self.failing = {
+            name: reason for name, reason in saved.failing.items() if name in configured
+        }
+        self._save_state()
         health = healthfile.HealthFile(self.health_path, SERVICE)
         self.faults = {
             fault.key: None
             for fault in health.faults
             if fault.code == UNAVAILABLE and fault.key is not None
         }
+        for name in list(self.faults):
+            if name not in configured:
+                self._clear(name)
 
     async def poll(self, now: float | None = None) -> None:
         moment = clock.wall() if now is None else now
@@ -162,6 +184,18 @@ class Calendar:
         while True:
             await self.poll()
             await clock.sleep(self.config.poll_s)
+
+    def _load_state(self) -> _State:
+        try:
+            return _State.model_validate(documents.read_json(self.state_path))
+        except OSError, ValueError:
+            return _State()
+
+    def _save_state(self) -> None:
+        documents.write_json(
+            self.state_path,
+            _State(since=self.since, failing=self.failing).model_dump(),
+        )
 
     def _window(self, moment: float) -> tuple[datetime, datetime]:
         return (
@@ -209,6 +243,7 @@ class Calendar:
             last[diff.key(event)] = event
         self.since[source.name] = moment
         self.failing.pop(source.name, None)
+        self._save_state()
         if source.name in self.faults:
             self._clear(source.name)
 
@@ -228,6 +263,7 @@ class Calendar:
     ) -> None:
         if self.failing.get(source.name) != failure.reason:
             self.failing[source.name] = failure.reason
+            self._save_state()
             where = "" if url is None else f" at {_host(url)}"
             log.warning("calendar %s: %s%s", source.name, failure.reason, where)
         if moment - self.since.get(source.name, moment) < self.config.unavailable_s:

@@ -107,14 +107,17 @@ async def gather(
             else None
         )
         result.units[service] = state
+        if service == "calendar":
+            # The timer can be active while the oneshot service failed.
+            result.units["calendar-service"] = await source.get(units.CALENDAR_SERVICE)
         if state is None or state.active_state != "active":
             continue
-        # ADR-0024: the pipeline also runs per satellite host root.
+        # ADR-0024: pipeline and speech also run per satellite host root.
         sources = [("", roots.run / "health" / f"{service}.json")]
-        if service == "pipeline":
+        if service in ("pipeline", "speech"):
             hosts = roots.state / paths.HOSTS
             sources += [
-                (f"{host}: ", hosts / host / "run/health/pipeline.json")
+                (f"{host}: ", hosts / host / "run/health" / f"{service}.json")
                 for host in paths.satellites(state=roots.state)
             ]
         try:
@@ -148,8 +151,8 @@ async def gather(
                 )
             )
         else:
-            if service == "pipeline":
-                # The sources stay `unknown` until the pipeline health is read.
+            if service == "calendar":
+                # The sources stay `unknown` until the calendar health is read.
                 result.calendar = {
                     name: "ok" if state == "unknown" else state
                     for name, state in result.calendar.items()

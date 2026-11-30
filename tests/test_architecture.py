@@ -200,3 +200,13 @@ def test_package_root_holds_only_the_four_tiers() -> None:
 @pytest.mark.parametrize("tier", ["cli.py", "services", "components", "lib"])
 def test_tiers_exist(tier: str) -> None:
     assert (SRC / tier).exists()
+
+
+def test_speech_and_pipeline_share_no_component() -> None:
+    from odsod_daemon.services import pipeline, speech
+
+    for role in ("base", "satellite"):
+        left, left_hosts = speech.SERVICE.plan(role)
+        right, right_hosts = pipeline.SERVICE.plan(role)
+        assert not set(left) & set(right), role
+        assert not set(left_hosts) & set(right_hosts), role

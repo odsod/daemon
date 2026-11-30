@@ -35,7 +35,7 @@ def state(name, active="active"):
 
 def source():
     result = systemd.FakeUnitStates()
-    for name in ("capture", "pipeline", "session", "tray"):
+    for name in ("capture", "speech", "pipeline", "session", "tray", "calendar"):
         result.set(state(name))
     result.set(
         systemd.UnitState("graphical-session.target", "user", "active", "active", "", 0)

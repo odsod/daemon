@@ -58,7 +58,7 @@ The name follows the Unix term
 | Term          | Meaning                                                                      | Example                                |
 | ------------- | ---------------------------------------------------------------------------- | -------------------------------------- |
 | **daemon**    | The whole system: one repo, one install, one CLI                             | `odsod-daemon`                         |
-| **service**   | One systemd unit and its process. Runs the components that share a lifecycle | the keys service, the pipeline service |
+| **service**   | One systemd unit and its process. Runs the components that share a lifecycle | the keys service, the speech service |
 | **component** | A module with one job, inside a service or run as a command                  | `segmentation`, `cleanup`              |
 | **command**   | A component that runs on demand, with no service                             | `odsodctl note`, `odsodctl bench`      |
 | **owner**     | The one person who uses and runs the system                                  |                                        |
@@ -154,9 +154,13 @@ The name follows the Unix term
 | -------- | ------------------------ | ------------------------------------------------------- |
 | keys     | root, from boot          | Remap keys; detect the dictation key; inject paste keys |
 | capture  | owner                    | Record mic and system audio to the audio buffer         |
-| pipeline | owner                    | Turn audio into transcripts and interaction documents   |
+| speech   | owner                    | Turn audio into text; clean it up                        |
+| pipeline | owner                    | Turn text into transcripts and interaction documents     |
 | session  | owner, graphical session | Dictation and global shortcuts                          |
 | tray     | owner, graphical session | The tray icon: mode, health, pause and resume           |
+
+ADR-0027 splits the old pipeline service into speech and pipeline, and moves
+calendar polling to a timer; see it for the current service list.
 
 ### Capabilities
 

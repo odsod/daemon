@@ -1,0 +1,10 @@
+[Unit]
+Description=odsod daemon calendar timer
+OnFailure=odsod-daemon-notify@%n.service
+
+[Timer]
+OnStartupSec=1min
+OnUnitActiveSec={{calendar_poll_s}}
+
+[Install]
+WantedBy=timers.target
