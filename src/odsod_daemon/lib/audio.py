@@ -37,6 +37,14 @@ def hour_file(state_root: Path, channel: str, moment: datetime) -> Path:
     return state_root / "audio" / channel / f"{start:%Y%m%dT%H}Z.pcm"
 
 
+def channels(state_root: Path) -> tuple[str, ...]:
+    """The channel folders under ``audio/``, mic first; none means both."""
+    found = tuple(
+        channel for channel in CHANNELS if (state_root / "audio" / channel).is_dir()
+    )
+    return found or CHANNELS
+
+
 def _parse_hour(path: Path) -> datetime:
     return datetime.strptime(path.stem, "%Y%m%dT%HZ").replace(tzinfo=UTC)
 

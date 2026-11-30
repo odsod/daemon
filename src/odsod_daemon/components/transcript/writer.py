@@ -13,7 +13,7 @@ from odsod_daemon.components.transcript.contract import (
     Line,
     parse_file,
 )
-from odsod_daemon.lib import clock, config, documents, paths, streams
+from odsod_daemon.lib import audio, clock, config, documents, paths, streams
 
 INPUTS = (
     "text",
@@ -121,6 +121,7 @@ class Writer:
         inputs = self.inputs
         texts = inputs["text"]
         utterances = inputs["utterances/ambient"] + inputs["utterances/dictation"]
+        channels = audio.channels(self.roots.state)
         off = gaps.ranges(inputs["events/capture"], now)
         coverage = self.coverage
         for record in new["coverage"]:
@@ -152,7 +153,14 @@ class Writer:
             if line.tag == "mic" and self.path(day).name not in self.closed:
                 if echo_index is None:
                     echo_index = echo.index(utterances, texts)
-                decision = echo.decide(record, echo_index, coverage, now, self.settings)
+                decision = echo.decide(
+                    record,
+                    echo_index,
+                    coverage,
+                    now,
+                    self.settings,
+                    channels=channels,
+                )
                 if decision == "drop":
                     self.dropped.setdefault(day, set()).add(line.key)
                     continue
@@ -184,7 +192,15 @@ class Writer:
                 continue
             pending = days.missing(day, self.zone, utterances, texts)
             decision = days.finish(
-                day, self.zone, now, coverage, off, pending, day in held, self.settings
+                day,
+                self.zone,
+                now,
+                coverage,
+                off,
+                pending,
+                day in held,
+                self.settings,
+                channels=channels,
             )
             if decision is None:
                 continue

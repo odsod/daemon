@@ -12,7 +12,7 @@ from odsod_daemon.components.interactions import batch
 from odsod_daemon.components.interactions.boundaries import Boundary, Record, at, detect
 from odsod_daemon.components.interactions.config import InteractionsConfig
 from odsod_daemon.components.interactions.contract import Interaction, MeetingRef
-from odsod_daemon.lib import clock, config, healthfile, paths, streams
+from odsod_daemon.lib import audio, clock, config, healthfile, paths, streams
 
 SOURCES = (
     "utterances/ambient",
@@ -195,6 +195,7 @@ class Worker:
                 data["events/capture"],
                 now,
                 self.config,
+                channels=audio.channels(self.roots.state),
             )
             self.view.dirty = False
         done_ids = self.view.interactions

@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from odsod_daemon.components.interactions.config import InteractionsConfig
 from odsod_daemon.components.interactions.contract import EndCause
-from odsod_daemon.lib import clock
+from odsod_daemon.lib import audio, clock
 
 Record = dict[str, Any]
 # Only these events hold an interaction open or close it.
@@ -120,6 +120,8 @@ def detect(
     capture: list[Record],
     now: datetime,
     config: InteractionsConfig,
+    *,
+    channels: tuple[str, ...] = audio.CHANNELS,
 ) -> list[Boundary]:
     timeline = Timeline(events)
     capture = sorted(capture, key=at)
@@ -159,7 +161,7 @@ def detect(
                 )
             )
     covered = []
-    for channel in ("mic", "sys"):
+    for channel in channels:
         end = max(
             (clock.parse_iso(c["end"]) for c in coverage if c["channel"] == channel),
             default=datetime.min.replace(tzinfo=now.tzinfo),

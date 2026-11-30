@@ -120,6 +120,14 @@ def test_echo(scenario, expected):
     )
 
 
+def test_echo_keeps_a_mic_line_at_once_without_a_sys_channel():
+    mic = dict(RECORDS[1])
+    now = clock.parse_iso(mic["ts"])
+    index = echo.index([], [])
+    assert echo.decide(mic, index, {}, now, CONFIG) == "hold"
+    assert echo.decide(mic, index, {}, now, CONFIG, channels=("mic",)) == "keep"
+
+
 def capture(start, end, channel="mic", **extra):
     return {
         "kind": "start",
@@ -137,6 +145,7 @@ def capture(start, end, channel="mic", **extra):
         ("restart", "restart"),
         ("pause", "pause"),
         ("logout", "logout"),
+        ("recorder", "recorder"),
         ("unknown", "unknown"),
         ("suspend", "suspend"),
     ],
@@ -150,6 +159,15 @@ def test_gap_causes(scenario, expected):
         user = [{"kind": "pause", "ts": clock.iso(start - timedelta(seconds=10))}]
     if scenario == "logout":
         records.append({"kind": "stop", "channel": "mic", "ts": clock.iso(start)})
+    if scenario == "recorder":
+        records.append(
+            {
+                "kind": "stop",
+                "channel": "mic",
+                "ts": clock.iso(start),
+                "reason": "recorder",
+            }
+        )
     if scenario == "suspend":
         records = [
             {
@@ -251,6 +269,18 @@ def test_finish(blocked):
     assert (
         days.finish(day, ZONE, end + timedelta(hours=48), {}, [], pending, True, CONFIG)
         == "cap"
+    )
+
+
+def test_finish_with_only_a_mic_channel():
+    day = date(2026, 11, 23)
+    _, end = days.bounds(day, ZONE)
+    now = end + timedelta(seconds=61)
+    coverage = {"mic": end}
+    assert days.finish(day, ZONE, now, coverage, [], [], False, CONFIG) is None
+    assert (
+        days.finish(day, ZONE, now, coverage, [], [], False, CONFIG, channels=("mic",))
+        == "ready"
     )
 
 
