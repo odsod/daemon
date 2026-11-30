@@ -34,6 +34,7 @@ SUBSYSTEMS = {
     "pin": "transcript",
     "interactions": "interactions",
     "publish": "publishing",
+    "recorder": "recorder",
     "sync": "sync",
     "health": "control",
     "status": "control",

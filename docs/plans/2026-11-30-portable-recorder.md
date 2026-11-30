@@ -93,3 +93,9 @@
 ## Progress log
 
 - 2026-11-30: plan made. ADR-0026 Accepted.
+- 2026-11-30: R1 done. `components/recorder/` with `Recording`,
+  `PlaceResult`, `Imported` and `Skipped`, the `devices` config section,
+  `place` and `odsodctl recorder place`. Tests: hour offsets and holes, a
+  recording over the hour and UTC midnight, every skip reason, the 2 s cut,
+  a short stream, a crash retry and `done`, and the CLI. `mise run build`
+  passes.

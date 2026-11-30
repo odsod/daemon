@@ -24,6 +24,7 @@ from odsod_daemon.components.note.cli import app as note_app
 from odsod_daemon.components.notify_failed.cli import app as notify_failed_app
 from odsod_daemon.components.pause.cli import app as pause_app
 from odsod_daemon.components.pin.cli import app as pin_app
+from odsod_daemon.components.recorder.cli import app as recorder_app
 from odsod_daemon.components.resume.cli import app as resume_app
 from odsod_daemon.components.retention.cli import app as retention_app
 from odsod_daemon.components.servers.cli import app as inference_app
@@ -66,6 +67,7 @@ app.add_typer(resume_app, name="resume")
 app.add_typer(status_app, name="status")
 app.add_typer(sync_app, name="sync")
 app.add_typer(calendar_app, name="calendar")
+app.add_typer(recorder_app, name="recorder")
 
 app.add_typer(dictation_app, name="dictation")
 
