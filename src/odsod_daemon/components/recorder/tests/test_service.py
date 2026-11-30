@@ -165,7 +165,7 @@ async def test_the_base_places_deletes_and_ejects(root: Path, tmp_path: Path) ->
     assert [record["kind"] for record in records(root, "events/recorder")] == [
         "imported"
     ]
-    assert messages == ["Recorder: placed 1 recordings (0 h 0 min). Safe to unplug."]
+    assert messages == ["Recorder: placed 1 recording (0 h 0 min). Safe to unplug."]
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
@@ -477,3 +477,14 @@ async def test_an_unplugged_run_stops_without_file_faults(
     assert not [fault for fault in faults if fault["code"] == service.FILE]
     assert messages == ["Recorder: unplugged during transfer. Plug in again."]
     assert not records(root, "events/recorder")
+
+
+def test_the_notification_counts_recordings_in_the_plural() -> None:
+    assert (
+        service._message(1, 0, 60, False, True, False)
+        == "Recorder: placed 1 recording (0 h 1 min). Safe to unplug."
+    )
+    assert (
+        service._message(2, 0, 60, False, True, False)
+        == "Recorder: placed 2 recordings (0 h 1 min). Safe to unplug."
+    )
