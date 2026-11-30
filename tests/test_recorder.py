@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from odsod_daemon.components.interactions import boundaries
 from odsod_daemon.components.interactions.config import InteractionsConfig
 from odsod_daemon.components.interactions.service import run as interactions_run
 from odsod_daemon.components.recorder.contract import Recording
@@ -166,6 +167,45 @@ async def test_a_recorder_day_finishes_and_closes_its_interactions(
     assert found[-1]["end"] == clock.iso(last)
     assert len(list((host / "documents/interactions").glob("*.md"))) == 1
     assert len(list((host / "finished/interactions").glob("*.jsonl"))) == 1
+
+
+async def test_an_overlap_cut_keeps_the_capture_order_for_interactions(
+    temp_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cut start at the previous end, not before it, so no talk closes early."""
+    monkeypatch.setattr(clock, "utc_now", lambda: NOW)
+    configure(temp_root)
+    first = datetime.combine(DAY, time(20, 0), UTC)
+    await put(first, tone(60), "REC001.WAV")
+    await put(first + timedelta(seconds=58), tone(20), "REC002.WAV")
+    host = temp_root / "state/hosts" / NAME
+    capture = [
+        record
+        for path in sorted((host / "events/capture").glob("*.jsonl"))
+        for record in streams.read_day(path)
+    ]
+    ended = first + timedelta(seconds=60)
+    starts = [record for record in capture if record["kind"] == "start"]
+    assert starts[-1]["ts"] == clock.iso(ended)
+    utterances = [
+        {
+            "id": "mic-1",
+            "channel": "mic",
+            "start": clock.iso(first + timedelta(seconds=50)),
+            "end": clock.iso(first + timedelta(seconds=59)),
+        }
+    ]
+    coverage = [{"channel": "mic", "end": clock.iso(ended)}]
+    found = boundaries.detect(
+        utterances,
+        [],
+        coverage,
+        capture,
+        NOW,
+        InteractionsConfig(),
+        channels=("mic",),
+    )
+    assert found == []
 
 
 @pytest.mark.looptime(False)
