@@ -171,7 +171,6 @@ async def _device(
     host = config.host_name()
     placed = 0
     kept = 0
-    seconds = 0.0
     unreachable = False
     unplugged = False
     try:
@@ -197,6 +196,10 @@ async def _device(
                 continue
             recordings.append((path, meta))
         recordings.sort(key=lambda item: item[1].start)
+        if recordings:
+            await notify(
+                _sending(len(recordings), sum(meta.length_s for _, meta in recordings))
+            )
         for path, meta in recordings:
             outcome = await _file(device, path, meta, common, roots, mount)
             if outcome.status == "unplugged":
@@ -228,27 +231,40 @@ async def _device(
                 kept += 1
                 continue
             if outcome.status == "skipped":
-                if outcome.detail in ("future", "overlap"):
+                relative = _relative(mount, path)
+                if outcome.detail == "expired":
+                    health.set(
+                        FILE,
+                        f"{relative}: older than the audio period; delete it "
+                        "from the recorder by hand.",
+                        key=_key(device, mount, path),
+                    )
+                elif outcome.detail in ("future", "overlap"):
                     health.set(
                         CLOCK,
-                        f"{_relative(mount, path)}: {outcome.detail}. {CLOCK_FIX}",
+                        f"{relative}: {outcome.detail}. {CLOCK_FIX}",
                         key=_key(device, mount, path),
                     )
                 kept += 1
                 continue
             await asyncio.to_thread(_delete, path)
             placed += 1
-            seconds += meta.length_s
     finally:
         ejected = await _eject(bus, candidate)
         health.rewrite()
-    await notify(_message(placed, kept, seconds, unreachable, ejected, unplugged))
+    await notify(_message(placed, kept, unreachable, ejected, unplugged))
+
+
+def _sending(count: int, seconds: float) -> str:
+    noun = "recording" if count == 1 else "recordings"
+    hours = int(seconds // 3600)
+    minutes = int(seconds % 3600 // 60)
+    return f"Recorder: sending {count} {noun} ({hours} h {minutes} min) to the base"
 
 
 def _message(
-    placed: int,
+    sent: int,
     kept: int,
-    seconds: float,
     unreachable: bool,
     ejected: bool,
     unplugged: bool,
@@ -259,10 +275,8 @@ def _message(
         return "Recorder: eject failed. Eject it by hand."
     if unreachable:
         return "Recorder: base not reachable. Recordings kept."
-    hours = int(seconds // 3600)
-    minutes = int(seconds % 3600 // 60)
-    noun = "recording" if placed == 1 else "recordings"
-    text = f"Recorder: placed {placed} {noun} ({hours} h {minutes} min)."
+    noun = "recording" if sent == 1 else "recordings"
+    text = f"Recorder: sent {sent} {noun}."
     if kept:
         text += f" {kept} kept on the recorder."
     return text + " Safe to unplug."

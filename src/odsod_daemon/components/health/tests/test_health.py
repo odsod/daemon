@@ -6,7 +6,7 @@ import pytest
 from odsod_daemon.components.health import units
 from odsod_daemon.components.health.backlog import BacklogTracker
 from odsod_daemon.components.health.config import ControlConfig
-from odsod_daemon.components.health.contract import Reason, Severity
+from odsod_daemon.components.health.contract import Reason, RecorderState, Severity
 from odsod_daemon.components.health.evaluate import evaluate
 from odsod_daemon.components.health.snapshot import Snapshot, gather
 from odsod_daemon.components.install.contract import InstallRecord, PreviousCommit
@@ -643,10 +643,13 @@ async def test_recorder_faults_have_a_severity(tmp_path: Path, code, severity):
     assert (reason.severity, reason.service) == (severity, "pipeline")
 
 
-async def test_snapshot_reads_each_recorders_last_import(tmp_path: Path) -> None:
-    """ADR-0026: status names each recorder root by its last imported record."""
+async def test_snapshot_reads_each_recorders_import_and_waiting_audio(
+    tmp_path: Path,
+) -> None:
+    """ADR-0026: status names each recorder root's import and waiting audio."""
     roots = paths.Roots(tmp_path / "state", tmp_path / "run", tmp_path / "config")
-    directory = roots.state / "hosts/voicetracer/events/recorder"
+    host = roots.state / "hosts/voicetracer"
+    directory = host / "events/recorder"
     for kind, when in (
         ("imported", NOW - timedelta(minutes=5)),
         ("imported", NOW),
@@ -656,6 +659,23 @@ async def test_snapshot_reads_each_recorders_last_import(tmp_path: Path) -> None
             streams.day_path(directory, NOW.date()),
             {"ts": clock.iso(when), "kind": kind},
         )
+    waiting = dict(
+        ts=clock.iso(NOW),
+        start=clock.iso(NOW - timedelta(minutes=2)),
+        end=clock.iso(NOW - timedelta(minutes=1)),
+    )
+    streams.append(
+        streams.day_path(host / "utterances/ambient", NOW.date()),
+        {"id": "ambient-waiting", **waiting},
+    )
+    streams.append(
+        streams.day_path(host / "utterances/dictation", NOW.date()),
+        {"id": "dictation-done", **waiting},
+    )
+    streams.append(
+        streams.day_path(host / "text", NOW.date()),
+        {"input": "dictation-done", "outcome": "ok", "text": "Hej"},
+    )
     (roots.state / "hosts/laptop").mkdir(parents=True)
     snapshot = await gather(
         roots,
@@ -664,6 +684,8 @@ async def test_snapshot_reads_each_recorders_last_import(tmp_path: Path) -> None
         tracker=BacklogTracker(roots.state),
         settings=ControlConfig(),
     )
-    assert snapshot.recorders == {"voicetracer": clock.iso(NOW)}
+    assert snapshot.recorders == {
+        "voicetracer": RecorderState(last_import=clock.iso(NOW), waiting=1, seconds=60)
+    }
     report = evaluate(snapshot, ControlConfig())
     assert report.recorders == snapshot.recorders
