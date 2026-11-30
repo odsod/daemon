@@ -44,6 +44,44 @@ _cache: OrderedDict[Path, tuple[int, int, list[dict[str, Any]]]] = OrderedDict()
 
 def read_day(path: Path) -> list[dict[str, Any]]:
     """Read the complete lines of a day file."""
+    # Callers may change what they get: give each a copy of every record.
+    return [dict(record) for record in _records(path)]
+
+
+# Where a reader of one file stopped: the file's inode and the byte offset
+# after the last complete line read.
+Cursor = tuple[int, int]
+
+
+def read_new(
+    path: Path, cursor: Cursor | None
+) -> tuple[list[dict[str, Any]], Cursor | None, bool]:
+    """Read the complete lines of a file after ``cursor``.
+
+    Returns the new records, the new cursor, and ``True`` when the file was
+    replaced, truncated or removed since ``cursor``. Then the records start
+    again at the start of the file, and the caller drops what it read before.
+    """
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return [], None, cursor is not None
+    inode, offset = cursor or (stat.st_ino, 0)
+    reset = inode != stat.st_ino or stat.st_size < offset
+    if reset:
+        offset = 0
+    records: list[dict[str, Any]] = []
+    if stat.st_size > offset:
+        with path.open("rb") as handle:
+            handle.seek(offset)
+            data = handle.read(stat.st_size - offset)
+        data = data[: data.rfind(b"\n") + 1]
+        offset += len(data)
+        records = [json.loads(raw) for raw in data.splitlines() if raw.strip()]
+    return records, (stat.st_ino, offset), reset
+
+
+def _records(path: Path) -> list[dict[str, Any]]:
     try:
         stat = path.stat()
     except FileNotFoundError:
@@ -64,8 +102,7 @@ def read_day(path: Path) -> list[dict[str, Any]]:
     _cache[path] = (stat.st_ino, offset, records)
     while len(_cache) > _CACHE_SIZE:
         _cache.popitem(last=False)
-    # Callers may change what they get: give each a copy of every record.
-    return [dict(record) for record in records]
+    return records
 
 
 def read_days(directory: Path, start: date, end: date) -> list[dict[str, Any]]:

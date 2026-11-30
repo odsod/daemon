@@ -408,3 +408,44 @@ def test_finished_day_skips_the_echo_check(transcript_root, monkeypatch):
     monkeypatch.setattr(echo, "decide", lambda *a: calls.append(1) or decide(*a))
     writer.flush(end + timedelta(seconds=62))
     assert calls == []
+
+
+def test_flush_handles_only_new_records_and_held_lines(transcript_root, monkeypatch):
+    """A flush that built a line for every record in the window took about
+    100 ms. It ran on each new record and starved cleanup into a backlog of
+    578 utterances in a meeting (2026-11-30)."""
+    from odsod_daemon.components.transcript import lines
+
+    sys, mic = RECORDS[0], RECORDS[1]
+    now = clock.parse_iso(mic["ts"])
+    append(transcript_root, "text", sys)
+    append(transcript_root, "text", mic)
+    writer = Writer(TranscriptConfig())
+    writer.flush(now)
+    assert [r.tag for r in read(writer)] == ["sys"]
+    seen = []
+    from_record = lines.from_record
+    monkeypatch.setattr(
+        lines, "from_record", lambda r, z: seen.append(r["input"]) or from_record(r, z)
+    )
+    writer.flush(now + timedelta(seconds=1))
+    assert seen == [mic["input"]]
+
+
+def test_flush_reads_a_replaced_input_file_again(transcript_root):
+    """A day file that is replaced with fewer records must not hide the new
+    records behind the count of records read before."""
+    texts = [r for r in RECORDS if r["kind"] == "text" and r["channel"] != "mic"]
+    first, later = texts[0], texts[-1]
+    append(transcript_root, "text", first)
+    append(transcript_root, "text", dict(first, input=first["input"] + "-old"))
+    writer = Writer(TranscriptConfig())
+    writer.flush(NOW)
+    path = streams.day_path(
+        transcript_root / "state/text", clock.parse_iso(first["ts"]).date()
+    )
+    replacement = path.with_name("new.jsonl")
+    streams.append(replacement, later)
+    replacement.replace(path)
+    writer.flush(NOW)
+    assert later["input"] in {line.key for line in read(writer)}

@@ -45,14 +45,48 @@ class Writer:
         # Echo drops are final: decide each once, not on every flush.
         self.dropped: dict[date, set[str]] = {}
         self.logged: set[str] = set()
+        # ADR-0015 "Main loop": each new record goes to the pure parts once.
+        # The writer keeps what it has read and the lines that wait.
+        self.window: tuple[date, date] | None = None
+        self.cursors: dict[Path, streams.Cursor | None] = {}
+        self.inputs: dict[str, list[dict]] = {}
+        self.waiting: list[dict] = []
+        self.days: set[date] = set()
+        self.coverage: dict[str, datetime] = {}
         self.recover()
 
-    def read(self, stream: str, now: datetime) -> list[dict]:
-        return streams.read_days(
-            self.roots.state / stream,
-            now.date() - timedelta(days=self.retention + 1),
-            now.date(),
-        )
+    def read(self, now: datetime) -> dict[str, list[dict]]:
+        """Add the new input records to ``inputs`` and return them."""
+        window = (now.date() - timedelta(days=self.retention + 1), now.date())
+        while True:
+            if window != self.window:
+                # A new day or a replaced file: read the window again from the
+                # start, as a restart does.
+                self.window = window
+                self.cursors.clear()
+                self.inputs = {stream: [] for stream in INPUTS}
+                self.waiting.clear()
+                self.days.clear()
+                self.coverage.clear()
+            new: dict[str, list[dict]] = {}
+            replaced = False
+            for stream in INPUTS:
+                new[stream] = []
+                day = window[0]
+                while day <= window[1]:
+                    path = streams.day_path(self.roots.state / stream, day)
+                    records, self.cursors[path], reset = streams.read_new(
+                        path, self.cursors.get(path)
+                    )
+                    replaced |= reset
+                    new[stream] += records
+                    day += timedelta(days=1)
+            if not replaced:
+                break
+            self.window = None
+        for stream in INPUTS:
+            self.inputs[stream] += new[stream]
+        return new
 
     def path(self, day: date) -> Path:
         return self.directory / f"{day.isoformat()}-{self.host}.md"
@@ -100,28 +134,32 @@ class Writer:
 
     def flush(self, now: datetime | None = None) -> None:
         now = now or clock.utc_now()
-        inputs = {stream: self.read(stream, now) for stream in INPUTS}
+        new = self.read(now)
+        inputs = self.inputs
         texts = inputs["text"]
         utterances = inputs["utterances/ambient"] + inputs["utterances/dictation"]
         off = gaps.ranges(inputs["events/capture"], now)
-        coverage = {}
-        for record in inputs["coverage"]:
+        coverage = self.coverage
+        for record in new["coverage"]:
             channel, end = record["channel"], clock.parse_iso(record["end"])
             coverage[channel] = max(coverage.get(channel, end), end)
         candidates: list[tuple[datetime, Line]] = []
         held: set[date] = set()
-        relevant = set(self.keys)
-        for record in utterances:
-            relevant.add(clock.parse_iso(record["start"]).astimezone(self.zone).date())
-        for record in sorted(
-            texts + inputs["events/user"] + inputs["events/signals"],
+        for record in new["utterances/ambient"] + new["utterances/dictation"]:
+            self.days.add(clock.parse_iso(record["start"]).astimezone(self.zone).date())
+        # A line is final once it is written, dropped or ignored: only a held
+        # line waits for the next flush.
+        waiting = sorted(
+            self.waiting + new["text"] + new["events/user"] + new["events/signals"],
             key=lambda r: r["ts"],
-        ):
+        )
+        self.waiting = []
+        for record in waiting:
             line = lines.from_record(record, self.zone)
             if line is None:
                 continue
             day = line.time.date()
-            relevant.add(day)
+            self.days.add(day)
             if line.key in self.keys.get(day, set()) or line.key in self.dropped.get(
                 day, set()
             ):
@@ -139,8 +177,10 @@ class Writer:
                 )
                 if decision == "hold" and not capped:
                     held.add(day)
+                    self.waiting.append(record)
                     continue
             candidates.append((clock.parse_iso(record["ts"]), line))
+        relevant = set(self.keys) | self.days
         for line in gaps.lines(
             off,
             inputs["events/user"],
