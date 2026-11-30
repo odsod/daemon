@@ -175,9 +175,12 @@ async def test_speech_dictation_uses_second_llama_slot(temp_root):
 
         async def ambient():
             started.set()
-            return await inference.LlamaClient(
+            async with inference.LlamaClient(
                 server.url + inference.LLAMA_PATH
-            ).complete([{"role": "user", "content": "Ambient text"}])
+            ) as client:
+                return await client.complete(
+                    [{"role": "user", "content": "Ambient text"}]
+                )
 
         task = asyncio.create_task(ambient())
         await started.wait()

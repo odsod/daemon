@@ -24,7 +24,9 @@ SOURCES = (
     "events/capture",
     "events/calendar",
     "interactions",
+    "finished/interactions",
 )
+FINISHED = "finished/interactions"
 # The calendar belongs to the owner, not to a host: every host root reads it
 # from the base's own root (ADR-0024, ADR-0025).
 CALENDAR = "events/calendar"
@@ -67,6 +69,9 @@ class View:
         self.changed = asyncio.Event()
         self.dirty = True
         self.day = clock.utc_now().date()
+        # Done ids, kept here so a step never globs the interaction streams.
+        self.interactions: set[str] = set()
+        self.finished: set[str] = set()
 
     def directory(self, source: str) -> Path:
         """The stream directory of a source; the calendar is never per host."""
@@ -78,17 +83,30 @@ class View:
             return
         self.seen.add(signature)
         bisect.insort_right(self.data[source], record, key=at)
+        if source == "interactions":
+            self.interactions.add(record["id"])
+        elif source == FINISHED:
+            self.finished.add(record["id"])
         if record["kind"] in BOUNDARY_KINDS and source != "utterances/dictation":
             self.dirty = True
         self.changed.set()
 
     def load(self) -> None:
-        first = clock.utc_now().date() - timedelta(days=self.days)
+        now = clock.utc_now()
+        tomorrow = now.date() + timedelta(days=1)
         for source in SOURCES:
-            for path in sorted(self.directory(source).glob("*.jsonl")):
-                if first.isoformat() <= path.stem:
+            directory = self.directory(source)
+            if source == FINISHED:
+                # A finished id never expires: the old reader saw every file.
+                for path in sorted(directory.glob("*.jsonl")):
                     for record in streams.read_day(path):
                         self.insert(source, record)
+                continue
+            new, _ = streams.Window([directory], self.days).read(now)
+            for record in new[directory]:
+                self.insert(source, record)
+            for record in streams.read_day(streams.day_path(directory, tomorrow)):
+                self.insert(source, record)
 
     async def follow(self, source: str, path: Path) -> None:
         async for record in streams.follow(path, start_at_end=False, scan_s=5):
@@ -107,6 +125,7 @@ class View:
                 for source in SOURCES
                 for r in self.data[source]
             }
+            self.interactions = {r["id"] for r in self.data["interactions"]}
             for path in list(self.tasks):
                 if path.stem < first.isoformat():
                     self.tasks.pop(path).cancel()
@@ -145,6 +164,8 @@ class Worker:
         self.boundaries: list[Boundary] = []
         self.zone = local_zone()
         self.detected_at = float("-inf")
+        self.waiting_written = False
+        self.waiting_message: str | None = None
 
     def pending(self) -> list[Boundary]:
         data = self.view.data
@@ -176,7 +197,7 @@ class Worker:
                 self.config,
             )
             self.view.dirty = False
-        done_ids = {r["id"] for r in data["interactions"]}
+        done_ids = self.view.interactions
         spans = [
             (clock.parse_iso(r["start"]), clock.parse_iso(r["end"]))
             for r in data["interactions"]
@@ -191,23 +212,29 @@ class Worker:
         ]
 
     def waiting(self, todo: list[Boundary]) -> None:
-        health = healthfile.HealthFile(
-            self.roots.run / "health/pipeline.json", "pipeline"
-        )
         old = [
             b
             for b in todo
             if (clock.utc_now() - b.end).total_seconds()
             > self.config.waiting_warn_h * 3600
         ]
+        message = None
         if old:
             oldest = min(b.end for b in old).astimezone(self.zone).isoformat()
-            health.set(
-                "interactions-waiting",
-                f"{len(old)} interaction documents waiting since {oldest}",
-            )
-        else:
+            message = f"{len(old)} interaction documents waiting since {oldest}"
+        # Records wake the loop many times a second: write the fault only when
+        # its text changes, not on every step.
+        if self.waiting_written and message == self.waiting_message:
+            return
+        self.waiting_written = True
+        self.waiting_message = message
+        health = healthfile.HealthFile(
+            self.roots.run / "health/pipeline.json", "pipeline"
+        )
+        if message is None:
             health.clear("interactions-waiting")
+        else:
+            health.set("interactions-waiting", message)
         health.rewrite()
 
     def step(self) -> bool:
@@ -222,6 +249,7 @@ class Worker:
         if not batch.gate(ambient, dictation, data["text"]):
             return False
         boundary = todo[0]
+        done = self.view.finished
         try:
             batch.process(
                 boundary,
@@ -232,14 +260,18 @@ class Worker:
                 self.host,
                 self.zone,
                 calendar=data[CALENDAR],
+                done=done,
             )
         except ValueError as error:
             # A bad document front matter or meeting record: the same inputs
             # fail again, so the interaction is done with no retry.
             self.failed(boundary, error)
         # Include our writes now, without waiting for a follower wakeup.
-        for record in batch.records(self.roots.state / "interactions"):
-            self.view.insert("interactions", record)
+        today = clock.utc_now().date()
+        for source in ("interactions", FINISHED):
+            path = streams.day_path(self.roots.state / source, today)
+            for record in streams.read_day(path):
+                self.view.insert(source, record)
         self.waiting(self.pending())
         return True
 

@@ -8,6 +8,8 @@ import httpx
 
 from odsod_daemon.lib import clock, healthfile, inference, paths
 
+CODE = "inference-unreachable"
+
 
 class InputFailed(Exception):
     def __init__(self, error: Exception, attempts: int):
@@ -49,17 +51,14 @@ def fault_kind(error: Exception) -> str:
 
 
 def health(key: str, *, down: bool, since: str | None = None) -> None:
-    # Reload for every mutation: another speech worker may have changed its key.
+    # Decide from the file: another lane or a later --once run may own the fault.
     file = healthfile.HealthFile(paths.roots().run / "health/pipeline.json", "pipeline")
     if down:
-        file.set(
-            "inference-unreachable",
-            f"{key} inference unavailable",
-            key=key,
-            since=since,
-        )
-    else:
-        file.clear("inference-unreachable", key=key)
+        if any(fault.code == CODE and fault.key == key for fault in file.faults):
+            return
+        file.set(CODE, f"{key} inference unavailable", key=key, since=since)
+    elif not file.clear(CODE, key=key):
+        return
     file.rewrite()
 
 

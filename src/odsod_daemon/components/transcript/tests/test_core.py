@@ -114,7 +114,10 @@ def test_echo(scenario, expected):
             {**text[0], "text": "alpha beta gamma"},
             {**text[0], "input": "sys-two", "text": "delta epsilon zeta"},
         ]
-    assert echo.decide(mic, utterances, text, coverage, now, CONFIG) == expected
+    assert (
+        echo.decide(mic, echo.index(utterances, text), coverage, now, CONFIG)
+        == expected
+    )
 
 
 def capture(start, end, channel="mic", **extra):

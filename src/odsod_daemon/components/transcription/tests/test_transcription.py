@@ -436,3 +436,20 @@ async def test_dictation_url_runs_dictation_beside_ambient(temp_root, monkeypatc
         "ambient": "Ambient",
         "dictation": "Dictated",
     }
+
+
+async def test_a_lane_clears_a_fault_from_another_lane(temp_root):
+    """A fault is one file state, not one Host instance (review U2, finding 1)."""
+    from odsod_daemon.components.transcription import host as module
+    from odsod_daemon.lib import healthfile, paths
+
+    path = paths.roots().run / "health/pipeline.json"
+    file = healthfile.HealthFile(path, "pipeline")
+    file.set("inference-unreachable", "llama inference unavailable", key="llama")
+    file.rewrite()
+
+    async def ok():
+        return "done"
+
+    await module.Host("llama").call(ok, attempts=1, once=True)
+    assert healthfile.HealthFile(path, "pipeline").faults == []

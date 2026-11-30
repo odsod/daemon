@@ -12,12 +12,17 @@ from odsod_daemon.components.transcription.host import (
     InputFailed,
     fingerprint,
 )
-from odsod_daemon.components.transcription.queue import Inbox, pending, records
+from odsod_daemon.components.transcription.queue import Backlog, Inbox
 from odsod_daemon.lib import clock, config, glossary, inference, paths, power, streams
 
 
 async def cleanup(
-    record: dict, speech: Speech, host: Host, *, once: bool
+    record: dict,
+    speech: Speech,
+    host: Host,
+    *,
+    once: bool,
+    client: inference.LlamaClient | None = None,
 ) -> TextRecord:
     dic = record["channel"] == "dic"
     common = config.load_common()
@@ -71,7 +76,8 @@ async def cleanup(
     await wait_for_power()
     began = clock.monotonic()
     timeout_s = speech.dictation.cleanup_timeout_ms / 1000 if dic else None
-    client = inference.LlamaClient(common.inference.llama_url, timeout_s=180)
+    owned = client is None
+    client = client or inference.LlamaClient(common.inference.llama_url, timeout_s=180)
 
     async def request():
         return await client.complete(
@@ -114,6 +120,9 @@ async def cleanup(
         result.raw, result.raw_reason, result.text = True, "timeout", source
     except InputFailed as error:
         result.outcome, result.error = "failed", str(error)
+    finally:
+        if owned:
+            await client.aclose()
     result.ts = clock.iso()
     result.ms = round((clock.monotonic() - began) * 1000)
     return result
@@ -124,19 +133,27 @@ async def lane(speech: Speech, dictation: bool, *, once: bool) -> None:
     source = state / "asr" / speech.backend
     destination = state / "text"
     host = Host("llama")
-    async with Inbox([source]) as inbox:
+    common = config.load_common()
+    backlog = Backlog(
+        [source],
+        destination,
+        days=common.retention_days,
+        field="input",
+        keep=lambda r: (r["channel"] == "dic") == dictation,
+    )
+    async with (
+        inference.LlamaClient(common.inference.llama_url) as client,
+        Inbox([source]) as inbox,
+    ):
         while True:
             inbox.prepare()
-            inputs = [
-                r for r in records(source) if (r["channel"] == "dic") == dictation
-            ]
-            todo = pending(inputs, records(destination), field="input")
+            todo = backlog.read(clock.utc_now())
             if not todo:
                 if once:
                     return
                 await inbox.wait()
                 continue
-            result = await cleanup(todo[0], speech, host, once=once)
+            result = await cleanup(todo[0], speech, host, once=once, client=client)
             streams.append(
                 streams.day_path(destination, clock.utc_now().date()),
                 result.model_dump(mode="json"),

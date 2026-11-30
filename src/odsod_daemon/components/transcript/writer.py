@@ -47,46 +47,29 @@ class Writer:
         self.logged: set[str] = set()
         # ADR-0015 "Main loop": each new record goes to the pure parts once.
         # The writer keeps what it has read and the lines that wait.
-        self.window: tuple[date, date] | None = None
-        self.cursors: dict[Path, streams.Cursor | None] = {}
-        self.inputs: dict[str, list[dict]] = {}
+        self.paths = {stream: self.roots.state / stream for stream in INPUTS}
+        self.window = streams.Window(self.paths.values(), self.retention + 1)
         self.waiting: list[dict] = []
         self.days: set[date] = set()
         self.coverage: dict[str, datetime] = {}
         self.recover()
 
+    @property
+    def inputs(self) -> dict[str, list[dict]]:
+        return {
+            stream: self.window.records[path] for stream, path in self.paths.items()
+        }
+
     def read(self, now: datetime) -> dict[str, list[dict]]:
-        """Add the new input records to ``inputs`` and return them."""
-        window = (now.date() - timedelta(days=self.retention + 1), now.date())
-        while True:
-            if window != self.window:
-                # A new day or a replaced file: read the window again from the
-                # start, as a restart does.
-                self.window = window
-                self.cursors.clear()
-                self.inputs = {stream: [] for stream in INPUTS}
-                self.waiting.clear()
-                self.days.clear()
-                self.coverage.clear()
-            new: dict[str, list[dict]] = {}
-            replaced = False
-            for stream in INPUTS:
-                new[stream] = []
-                day = window[0]
-                while day <= window[1]:
-                    path = streams.day_path(self.roots.state / stream, day)
-                    records, self.cursors[path], reset = streams.read_new(
-                        path, self.cursors.get(path)
-                    )
-                    replaced |= reset
-                    new[stream] += records
-                    day += timedelta(days=1)
-            if not replaced:
-                break
-            self.window = None
-        for stream in INPUTS:
-            self.inputs[stream] += new[stream]
-        return new
+        """Add the new input records to the window and return them."""
+        new, reset = self.window.read(now)
+        if reset:
+            # A new day or a replaced file: read the window again from the
+            # start, as a restart does.
+            self.waiting.clear()
+            self.days.clear()
+            self.coverage.clear()
+        return {stream: new[path] for stream, path in self.paths.items()}
 
     def path(self, day: date) -> Path:
         return self.directory / f"{day.isoformat()}-{self.host}.md"
@@ -143,6 +126,7 @@ class Writer:
         for record in new["coverage"]:
             channel, end = record["channel"], clock.parse_iso(record["end"])
             coverage[channel] = max(coverage.get(channel, end), end)
+        echo_index: echo.Index | None = None
         candidates: list[tuple[datetime, Line]] = []
         held: set[date] = set()
         for record in new["utterances/ambient"] + new["utterances/dictation"]:
@@ -166,9 +150,9 @@ class Writer:
                 continue
             # A finished day takes no lines (append ignores them): skip the check.
             if line.tag == "mic" and self.path(day).name not in self.closed:
-                decision = echo.decide(
-                    record, utterances, texts, coverage, now, self.settings
-                )
+                if echo_index is None:
+                    echo_index = echo.index(utterances, texts)
+                decision = echo.decide(record, echo_index, coverage, now, self.settings)
                 if decision == "drop":
                     self.dropped.setdefault(day, set()).add(line.key)
                     continue

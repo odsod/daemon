@@ -82,10 +82,12 @@ async def test_whisper_client_posts_multipart() -> None:
     }
     server = inference.ReplayServer([pair])
     try:
-        client = inference.WhisperClient(server.url + inference.WHISPER_PATH)
-        result = await client.transcribe(
-            b"RIFF....", fields={"model": "whisper-1", "language": "sv"}
-        )
+        async with inference.WhisperClient(
+            server.url + inference.WHISPER_PATH
+        ) as client:
+            result = await client.transcribe(
+                b"RIFF....", fields={"model": "whisper-1", "language": "sv"}
+            )
     finally:
         server.close()
     assert result.text == "hej"
@@ -106,8 +108,10 @@ async def test_llama_client_returns_message() -> None:
     }
     server = inference.ReplayServer([pair])
     try:
-        client = inference.LlamaClient(server.url + inference.LLAMA_PATH)
-        text = await client.complete([inference.ChatMessage(role="user", content="hi")])
+        async with inference.LlamaClient(server.url + inference.LLAMA_PATH) as client:
+            text = await client.complete(
+                [inference.ChatMessage(role="user", content="hi")]
+            )
     finally:
         server.close()
     assert text == "ok"
@@ -183,3 +187,13 @@ def test_whisper_segments_give_confidence_extremes(
     response = inference.WhisperResponse.model_validate(record["response"]["json"])
     assert response.no_speech_prob == no_speech
     assert response.avg_logprob == logprob
+
+
+async def test_clients_close_their_http_client() -> None:
+    """A client owns one pool and closes it when its context ends."""
+    async with inference.WhisperClient("http://127.0.0.1:1/x") as whisper:
+        whisper_http = whisper.client()
+    assert whisper_http.is_closed
+    async with inference.LlamaClient("http://127.0.0.1:1/y") as llama:
+        llama_http = llama.client()
+    assert llama_http.is_closed

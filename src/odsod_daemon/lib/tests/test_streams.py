@@ -193,3 +193,130 @@ def test_read_new_resets_when_file_is_removed(tmp_path: Path) -> None:
     _, cursor, _ = streams.read_new(path, None)
     path.unlink()
     assert streams.read_new(path, cursor) == ([], None, True)
+
+
+def test_window_returns_new_lines_only(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    directory = tmp_path / "text"
+    now = datetime(2026, 11, 23, 12, tzinfo=UTC)
+    streams.append(streams.day_path(directory, now.date()), {"n": 0})
+    window = streams.Window([directory], days=1)
+    new, reset = window.read(now)
+    assert (new[directory], reset) == ([{"n": 0}], True)
+    assert window.records[directory] == [{"n": 0}]
+    streams.append(streams.day_path(directory, now.date()), {"n": 1})
+    new, reset = window.read(now)
+    assert (new[directory], reset) == ([{"n": 1}], False)
+    assert [r["n"] for r in window.records[directory]] == [0, 1]
+
+
+def test_window_waits_for_a_complete_line(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    directory = tmp_path / "text"
+    now = datetime(2026, 11, 23, 12, tzinfo=UTC)
+    path = streams.day_path(directory, now.date())
+    streams.append(path, {"n": 0})
+    window = streams.Window([directory], days=1)
+    assert window.read(now)[0][directory] == [{"n": 0}]
+    with path.open("ab") as handle:
+        handle.write(b'{"n":1')
+    new, reset = window.read(now)
+    assert (new[directory], reset) == ([], False)
+    assert window.records[directory] == [{"n": 0}]
+    with path.open("ab") as handle:
+        handle.write(b"}\n")
+    new, reset = window.read(now)
+    assert (new[directory], reset) == ([{"n": 1}], False)
+
+
+def test_window_resets_on_a_new_day(tmp_path: Path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    directory = tmp_path / "text"
+    now = datetime(2026, 11, 23, 23, tzinfo=UTC)
+    streams.append(
+        streams.day_path(directory, now.date() - timedelta(days=1)), {"n": 0}
+    )
+    streams.append(streams.day_path(directory, now.date()), {"n": 1})
+    window = streams.Window([directory], days=1)
+    new, reset = window.read(now)
+    assert reset and [r["n"] for r in new[directory]] == [0, 1]
+    later = now + timedelta(days=1)
+    new, reset = window.read(later)
+    assert reset and [r["n"] for r in new[directory]] == [1]
+    assert [r["n"] for r in window.records[directory]] == [1]
+
+
+def test_window_resets_when_a_file_is_replaced(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    directory = tmp_path / "text"
+    now = datetime(2026, 11, 23, 12, tzinfo=UTC)
+    path = streams.day_path(directory, now.date())
+    for n in range(2):
+        streams.append(path, {"n": n})
+    window = streams.Window([directory], days=1)
+    assert len(window.read(now)[0][directory]) == 2
+    replacement = tmp_path / "new.jsonl"
+    streams.append(replacement, {"n": 10})
+    replacement.replace(path)
+    new, reset = window.read(now)
+    assert reset and new[directory] == [{"n": 10}]
+    assert window.records[directory] == [{"n": 10}]
+
+
+def test_read_day_does_not_wait_for_another_files_parse(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A cold parse in another thread must not block a warm cached file."""
+    import threading
+
+    big = tmp_path / "big.jsonl"
+    small = tmp_path / "small.jsonl"
+    big.write_text('{"block":true}\n', encoding="utf-8")
+    small.write_text('{"n":1}\n', encoding="utf-8")
+    assert streams.read_day(small) == [{"n": 1}]
+    started = threading.Event()
+    release = threading.Event()
+    loads = streams.json.loads
+
+    def blocking(raw):
+        if b"block" in raw:
+            started.set()
+            assert release.wait(5)
+        return loads(raw)
+
+    monkeypatch.setattr(streams.json, "loads", blocking)
+    background = threading.Thread(target=streams.read_day, args=(big,))
+    background.start()
+    assert started.wait(5)
+    result: list[list[dict]] = []
+    reader = threading.Thread(target=lambda: result.append(streams.read_day(small)))
+    reader.start()
+    reader.join(1.0)
+    blocked = reader.is_alive()
+    release.set()
+    background.join(5)
+    reader.join(5)
+    assert not blocked, "read_day waited for another file's parse"
+    assert result == [[{"n": 1}]]
+
+
+def test_read_new_resets_when_the_file_vanishes_before_open(
+    tmp_path: Path, monkeypatch
+) -> None:
+    path = tmp_path / "day.jsonl"
+    streams.append(path, {"n": 0})
+    _, cursor, _ = streams.read_new(path, None)
+    streams.append(path, {"n": 1})
+    real_open = Path.open
+
+    def missing(self, *args, **kwargs):
+        if self == path:
+            raise FileNotFoundError(self)
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", missing)
+    assert streams.read_new(path, cursor) == ([], None, True)
