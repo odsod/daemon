@@ -234,7 +234,7 @@ In the recorder's host root on the base, by `place`:
      stop the run.
 - Then `Filesystem.Unmount` (it flushes the deletes), `Drive.PowerOff`,
   and the notification "Recorder: placed N recordings (H h M min). Safe
-  to unplug."
+  to unplug." (singular "1 recording" for one).
 - Base not reachable: no file moves, all stay on the device. Unmount,
   power off, and the notification "Recorder: base not reachable.
   Recordings kept."

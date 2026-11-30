@@ -261,7 +261,8 @@ def _message(
         return "Recorder: base not reachable. Recordings kept."
     hours = int(seconds // 3600)
     minutes = int(seconds % 3600 // 60)
-    text = f"Recorder: placed {placed} recordings ({hours} h {minutes} min)."
+    noun = "recording" if placed == 1 else "recordings"
+    text = f"Recorder: placed {placed} {noun} ({hours} h {minutes} min)."
     if kept:
         text += f" {kept} kept on the recorder."
     return text + " Safe to unplug."

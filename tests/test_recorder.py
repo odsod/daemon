@@ -394,9 +394,14 @@ async def test_end_to_end_from_plug_in_to_transcript(
         )
 
         assert not wav.exists()
-        assert messages == [
-            "Recorder: placed 1 recordings (0 h 0 min). Safe to unplug."
-        ]
+        assert messages == ["Recorder: placed 1 recording (0 h 0 min). Safe to unplug."]
+
+        # The pipeline subprocess must not touch the real system D-Bus for a
+        # recorder that only this test's fake udisks knows.
+        config_file = temp_root / "config/config.json"
+        data = json.loads(config_file.read_text())
+        data["recorder"]["devices"] = []
+        config_file.write_text(json.dumps(data))
 
         await asyncio.to_thread(drain, "speech")
         await asyncio.to_thread(drain, "pipeline")
