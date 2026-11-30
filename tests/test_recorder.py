@@ -63,6 +63,7 @@ def recording(start: datetime, data: bytes, file: str) -> Recording:
         modified=start + timedelta(seconds=seconds),
         start=start,
         length_s=seconds,
+        pcm_bytes=len(data),
         format="wav",
         paused=False,
         from_host=NAME,

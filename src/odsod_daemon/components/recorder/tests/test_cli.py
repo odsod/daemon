@@ -48,3 +48,4 @@ def test_cli_exits_one_with_a_json_error_on_a_short_stream(root: Path) -> None:
     payload = json.loads(result.stdout.strip())
     assert payload["result"] == "error"
     assert payload["reason"]
+    assert json.loads(result.stderr.strip()) == payload

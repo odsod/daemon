@@ -61,10 +61,16 @@ def _value(properties: dict[str, Any], name: str) -> Any:
 
 def _path(value: Any) -> Path | None:
     if isinstance(value, (bytes, bytearray)):
-        return Path(os.fsdecode(bytes(value)))
+        raw = bytes(value).rstrip(b"\x00")
+        return Path(os.fsdecode(raw)) if raw else None
     if isinstance(value, str):
-        return Path(value)
+        raw = value.rstrip("\x00")
+        return Path(raw) if raw else None
     return None
+
+
+def already_mounted(error: BaseException) -> bool:
+    return "AlreadyMounted" in str(error)
 
 
 class DBusUdisks:
@@ -77,6 +83,7 @@ class DBusUdisks:
 
     async def _connect(self) -> MessageBus:
         if self._bus is None:
+            bus: MessageBus | None = None
             try:
                 bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
                 info = await bus.introspect(SERVICE, ROOT)
@@ -84,12 +91,16 @@ class DBusUdisks:
                 manager = cast(Any, proxy.get_interface(OBJECT_MANAGER))
                 manager.on_interfaces_added(self._wake)
                 manager.on_interfaces_removed(self._wake)
-            except DBusFastError as error:
+            except (DBusFastError, OSError) as error:
+                if bus is not None:
+                    bus.disconnect()
                 raise UdisksError(str(error)) from error
             self._bus, self._manager = bus, manager
         return self._bus
 
-    def _wake(self, *args: object) -> None:
+    def _wake(self, path: object, *args: object) -> None:
+        if isinstance(path, str) and path.startswith(f"{ROOT}/jobs/"):
+            return
         self._changed.set()
 
     async def candidates(self) -> list[Candidate]:
@@ -129,6 +140,10 @@ class DBusUdisks:
             interface = await self._filesystem(candidate.block)
             result = await interface.call_mount(OPTIONS)
         except DBusFastError as error:
+            if already_mounted(error):
+                mounts = await self._mounts(candidate.block)
+                if mounts is not None:
+                    return mounts
             raise UdisksError(str(error)) from error
         path = _path(result)
         if path is None:
@@ -157,6 +172,18 @@ class DBusUdisks:
         info = await bus.introspect(SERVICE, block)
         proxy = bus.get_proxy_object(SERVICE, block, info)
         return cast(Any, proxy.get_interface(FILESYSTEM))
+
+    async def _mounts(self, block: str) -> Path | None:
+        try:
+            interface = await self._filesystem(block)
+            values = await interface.get_mount_points()
+        except DBusFastError as error:
+            raise UdisksError(str(error)) from error
+        for value in values or []:
+            path = _path(value)
+            if path is not None:
+                return path
+        return None
 
     async def changed(self) -> None:
         await self._connect()

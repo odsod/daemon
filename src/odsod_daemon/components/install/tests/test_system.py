@@ -259,3 +259,46 @@ def test_a_missing_recorder_config_writes_no_rule(
     install(prefix)
 
     assert not (prefix / install_system.POLKIT_PATH).exists()
+
+
+def test_a_broken_config_stops_the_install_and_keeps_the_rule(
+    tmp_path: Path, fake_tools: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prefix = root(tmp_path)
+    old = prefix / install_system.POLKIT_PATH
+    old.parent.mkdir(parents=True)
+    old.write_text("// old rule\n", encoding="utf-8")
+    daemon = tmp_path / "daemon"
+    (daemon / "config").mkdir(parents=True)
+    (daemon / "config/config.json").write_text("{bad json", encoding="utf-8")
+    monkeypatch.setenv("ODSOD_DAEMON_ROOT", str(daemon))
+
+    with pytest.raises(install_system.SystemError, match="cannot read"):
+        install(prefix)
+
+    assert old.read_text(encoding="utf-8") == "// old rule\n"
+
+
+def test_a_bad_recorder_section_stops_the_install(
+    tmp_path: Path, fake_tools: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prefix = root(tmp_path)
+    daemon = tmp_path / "daemon"
+    recorder_config(daemon, [])
+    (daemon / "config/config.json").write_text(
+        json.dumps(
+            {
+                "recorder": {
+                    "devices": [
+                        {"name": "voicetracer", "serial": "x", "profile": "nope"}
+                    ]
+                }
+            }
+        )
+    )
+    monkeypatch.setenv("ODSOD_DAEMON_ROOT", str(daemon))
+
+    with pytest.raises(install_system.SystemError, match="recorder section"):
+        install(prefix)
+
+    assert not (prefix / install_system.POLKIT_PATH).exists()

@@ -1,12 +1,20 @@
-"""One recorder run: mount, import each file, eject, and notify (ADR-0026)."""
+"""One recorder run: mount, convert, place, eject, and notify (ADR-0026).
+
+``ffmpeg`` converts each file to a temp file before ``place`` sees a byte,
+so a failed conversion never commits an import. The temp file lives under
+``state/tmp/recorder/``; 8 h of audio is too much for the tmpfs ``run/``.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import shlex
+import shutil
+import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,7 +31,7 @@ from odsod_daemon.components.recorder.udisks import (
     Udisks,
     UdisksError,
 )
-from odsod_daemon.lib import config, healthfile, paths, ssh
+from odsod_daemon.lib import clock, config, healthfile, paths, ssh
 
 log = logging.getLogger(__name__)
 
@@ -33,11 +41,17 @@ CLOCK = "recorder-clock"
 FILE = "recorder-file"
 DISK = "recorder-disk"
 MOUNT_FIX = "run sudo odsodctl install --system"
+CLOCK_FIX = "Set the recorder's clock."
 CHUNK = 1 << 20
+TEMP = "tmp/recorder"
+RECONNECT_S = 5.0
+MAX_RECONNECT_S = 60.0
 
 Notify = Callable[[str], Awaitable[None]]
-Deliver = Callable[[Recording, asyncio.subprocess.Process], Awaitable[PlaceResult]]
-Status = Literal["placed", "done", "skipped", "file-error", "stopped", "unreachable"]
+Deliver = Callable[[Recording, Path], Awaitable[PlaceResult]]
+Status = Literal[
+    "placed", "done", "skipped", "file-error", "stopped", "unreachable", "unplugged"
+]
 
 
 class Unreachable(Exception):
@@ -80,19 +94,49 @@ async def run(
     roots = paths.roots().ensure()
     health = healthfile.HealthFile(roots.run / "health/pipeline.json", SERVICE)
     zone = profiles.local_zone()
-    bus = udisks if udisks is not None else DBusUdisks()
+    owned = udisks is None
+    bus = DBusUdisks() if udisks is None else udisks
+    handled: set[str] = set()
+    backoff = RECONNECT_S
+
+    async def recover(error: Exception) -> None:
+        nonlocal bus, backoff
+        log.warning("recorder udisks: %s", error)
+        await bus.close()
+        if owned:
+            bus = DBusUdisks()
+        await clock.sleep(backoff)
+        backoff = min(backoff * 2, MAX_RECONNECT_S)
+
     try:
         while True:
-            for candidate in await bus.candidates():
+            try:
+                candidates = await bus.candidates()
+            except (UdisksError, OSError) as error:
+                if once:
+                    log.warning("recorder udisks: %s", error)
+                    return
+                await recover(error)
+                continue
+            handled.intersection_update({candidate.block for candidate in candidates})
+            for candidate in candidates:
+                if candidate.block in handled:
+                    continue
                 device = devices.get(candidate.serial)
                 if device is None:
                     continue
+                handled.add(candidate.block)
                 await _device(
                     bus, device, candidate, common, roots, health, notify, zone
                 )
             if once:
                 return
-            await bus.changed()
+            try:
+                await bus.changed()
+            except (UdisksError, OSError) as error:
+                await recover(error)
+            else:
+                backoff = RECONNECT_S
     finally:
         await bus.close()
 
@@ -122,16 +166,18 @@ async def _device(
     health.clear(MOUNT, key=device.name)
     health.clear(DISK)
     _clear_warnings(health, device.name)
+    await asyncio.to_thread(_clean_temp, roots.state)
     profile = profiles.PROFILES[device.profile]
     host = config.host_name()
     placed = 0
     kept = 0
     seconds = 0.0
     unreachable = False
+    unplugged = False
     try:
         try:
             files = await asyncio.to_thread(profile.paths, mount)
-        except OSError as error:
+        except (OSError, ValueError) as error:
             log.warning("list %s: %s", mount, error)
             files = []
         recordings: list[tuple[Path, Recording]] = []
@@ -152,7 +198,12 @@ async def _device(
             recordings.append((path, meta))
         recordings.sort(key=lambda item: item[1].start)
         for path, meta in recordings:
-            outcome = await _file(device, path, meta, common, roots)
+            outcome = await _file(device, path, meta, common, roots, mount)
+            if outcome.status == "unplugged":
+                log.warning("unplugged during %s", _relative(mount, path))
+                unplugged = True
+                kept += 1
+                break
             if outcome.status == "unreachable":
                 log.warning("place %s: %s", path, outcome.detail)
                 unreachable = True
@@ -177,11 +228,12 @@ async def _device(
                 kept += 1
                 continue
             if outcome.status == "skipped":
-                health.set(
-                    CLOCK,
-                    f"{_relative(mount, path)}: {outcome.detail}",
-                    key=_key(device, mount, path),
-                )
+                if outcome.detail in ("future", "overlap"):
+                    health.set(
+                        CLOCK,
+                        f"{_relative(mount, path)}: {outcome.detail}. {CLOCK_FIX}",
+                        key=_key(device, mount, path),
+                    )
                 kept += 1
                 continue
             await asyncio.to_thread(_delete, path)
@@ -190,12 +242,19 @@ async def _device(
     finally:
         ejected = await _eject(bus, candidate)
         health.rewrite()
-    await notify(_message(placed, kept, seconds, unreachable, ejected))
+    await notify(_message(placed, kept, seconds, unreachable, ejected, unplugged))
 
 
 def _message(
-    placed: int, kept: int, seconds: float, unreachable: bool, ejected: bool
+    placed: int,
+    kept: int,
+    seconds: float,
+    unreachable: bool,
+    ejected: bool,
+    unplugged: bool,
 ) -> str:
+    if unplugged:
+        return "Recorder: unplugged during transfer. Plug in again."
     if not ejected:
         return "Recorder: eject failed. Eject it by hand."
     if unreachable:
@@ -214,62 +273,51 @@ async def _file(
     meta: Recording,
     common: config.CommonSection,
     roots: paths.Roots,
+    mount: Path,
 ) -> Outcome:
-    process = await ffmpeg(source)
-    if process.stdout is None or process.stderr is None:
-        raise RuntimeError("ffmpeg has no pipes")
-    stderr = asyncio.create_task(process.stderr.read())
-    if common.role == "satellite" and common.base:
-        deliver: Deliver = _remote_delivery(roots, common.base, device)
-    else:
-        deliver = _local_delivery(device)
-    result: PlaceResult | None = None
-    failure: Exception | None = None
-    unreachable = False
-    early = False
+    temp = await asyncio.to_thread(_temp_file, roots.state)
     try:
-        result = await deliver(meta, process)
-    except Unreachable as error:
-        unreachable = True
-        failure = error
-    except Exception as error:
-        failure = error
-    finally:
-        early = process.returncode is None
-        if early:
-            process.terminate()
-        await process.wait()
-        detail = (await stderr).decode(errors="replace").strip()
-    if unreachable:
-        return Outcome("unreachable", detail or str(failure))
-    ffmpeg_failed = not early and process.returncode != 0
-    if result is not None:
-        if result.result == "skipped":
-            return Outcome("skipped", result.reason or "skipped")
-        if ffmpeg_failed:
+        process = await convert(source, temp)
+        if process.stderr is None:
+            raise RuntimeError("ffmpeg has no stderr")
+        detail = (await process.stderr.read()).decode(errors="replace").strip()
+        if await process.wait() != 0:
+            if _gone(source, mount):
+                return Outcome("unplugged")
             return Outcome("file-error", detail)
-        return Outcome(result.result)
-    if ffmpeg_failed:
-        return Outcome("file-error", detail)
-    return Outcome("stopped", str(failure) if failure is not None else detail)
+        size = (await asyncio.to_thread(temp.stat)).st_size
+        meta = meta.model_copy(update={"pcm_bytes": size})
+        if common.role == "satellite" and common.base:
+            deliver: Deliver = _remote_delivery(roots, common.base, device)
+        else:
+            deliver = _local_delivery(device)
+        try:
+            result = await deliver(meta, temp)
+        except Unreachable as error:
+            return Outcome("unreachable", str(error))
+        except Exception as error:
+            if _gone(source, mount):
+                return Outcome("unplugged")
+            return Outcome("stopped", str(error))
+        return Outcome(result.result, result.reason or "")
+    finally:
+        await asyncio.to_thread(_remove, temp)
 
 
 def _local_delivery(device: Device) -> Deliver:
-    async def deliver(
-        meta: Recording, process: asyncio.subprocess.Process
-    ) -> PlaceResult:
-        if process.stdout is None:
-            raise RuntimeError("ffmpeg has no stdout")
-        return await place(device.name, meta, process.stdout)
+    async def deliver(meta: Recording, source: Path) -> PlaceResult:
+        stream = _FileStream(source)
+        try:
+            return await place(device.name, meta, stream)
+        finally:
+            stream.close()
 
     return deliver
 
 
 def _remote_delivery(roots: paths.Roots, base: str, device: Device) -> Deliver:
-    async def deliver(
-        meta: Recording, process: asyncio.subprocess.Process
-    ) -> PlaceResult:
-        return await _remote(roots, base, device, meta, process)
+    async def deliver(meta: Recording, source: Path) -> PlaceResult:
+        return await _remote(roots, base, device, meta, source)
 
     return deliver
 
@@ -279,7 +327,7 @@ async def _remote(
     base: str,
     device: Device,
     meta: Recording,
-    source: asyncio.subprocess.Process,
+    source: Path,
 ) -> PlaceResult:
     session = await asyncio.create_subprocess_exec(
         *remote_command(roots, base, device, meta),
@@ -287,11 +335,9 @@ async def _remote(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    if source.stdout is None:
-        raise RuntimeError("ffmpeg has no stdout")
     if session.stdin is None or session.stdout is None or session.stderr is None:
         raise RuntimeError("ssh has no stdio pipes")
-    pump = asyncio.create_task(_pump(source.stdout, session.stdin))
+    pump = asyncio.create_task(_pump_file(source, session.stdin))
     try:
         out, err = await asyncio.gather(session.stdout.read(), session.stderr.read())
         code = await session.wait()
@@ -305,24 +351,51 @@ async def _remote(
     if code == 255:
         raise Unreachable(detail)
     if code != 0 or not text:
-        raise RuntimeError(detail or f"ssh exit {code}")
+        raise RuntimeError(_error_reason(text) or detail or f"ssh exit {code}")
     try:
         return PlaceResult.model_validate_json(text[-1])
     except ValueError as error:
         raise RuntimeError(f"bad place output: {error}") from error
 
 
-async def _pump(source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:
+def _error_reason(lines: list[str]) -> str:
+    for line in reversed(lines):
+        try:
+            payload = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(payload, dict) and payload.get("result") == "error":
+            return str(payload.get("reason") or "")
+    return ""
+
+
+async def _pump_file(source: Path, sink: asyncio.StreamWriter) -> None:
+    handle = await asyncio.to_thread(source.open, "rb")
     try:
-        while data := await source.read(CHUNK):
+        while data := await asyncio.to_thread(handle.read, CHUNK):
             sink.write(data)
             await sink.drain()
     except BrokenPipeError, ConnectionResetError:
         pass
     finally:
+        with contextlib.suppress(OSError):
+            await asyncio.to_thread(handle.close)
         with contextlib.suppress(BrokenPipeError, ConnectionResetError, OSError):
             sink.close()
             await sink.wait_closed()
+
+
+class _FileStream:
+    """Read a converted temp file in a thread, for ``place``."""
+
+    def __init__(self, path: Path) -> None:
+        self.handle = path.open("rb")
+
+    async def read(self, n: int = -1) -> bytes:
+        return await asyncio.to_thread(self.handle.read, n)
+
+    def close(self) -> None:
+        self.handle.close()
 
 
 def remote_command(
@@ -343,12 +416,13 @@ def remote_command(
     return [*shlex.split(ssh.command(roots.run / "recorder-ssh")), base, remote]
 
 
-async def ffmpeg(source: Path) -> asyncio.subprocess.Process:
+async def convert(source: Path, destination: Path) -> asyncio.subprocess.Process:
     return await asyncio.create_subprocess_exec(
         "ffmpeg",
         "-nostdin",
         "-loglevel",
         "error",
+        "-y",
         "-i",
         str(source),
         "-ac",
@@ -357,9 +431,9 @@ async def ffmpeg(source: Path) -> asyncio.subprocess.Process:
         "16000",
         "-f",
         "s16le",
-        "-",
+        str(destination),
         stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
     )
 
@@ -372,6 +446,28 @@ async def _eject(bus: Udisks, candidate: Candidate) -> bool:
     except (OSError, UdisksError) as error:
         log.warning("eject %s: %s", candidate.block, error)
         return False
+
+
+def _clean_temp(state: Path) -> None:
+    directory = state / TEMP
+    shutil.rmtree(directory, ignore_errors=True)
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+
+def _temp_file(state: Path) -> Path:
+    directory = state / TEMP
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, name = tempfile.mkstemp(dir=directory, suffix=".pcm")
+    os.close(fd)
+    return Path(name)
+
+
+def _gone(source: Path, mount: Path) -> bool:
+    return not source.exists() or not mount.exists()
+
+
+def _remove(path: Path) -> None:
+    path.unlink(missing_ok=True)
 
 
 def _clear_warnings(health: healthfile.HealthFile, name: str) -> None:

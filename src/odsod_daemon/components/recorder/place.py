@@ -93,16 +93,20 @@ async def _place(state: Path, meta: Recording, stream: ByteStream) -> PlaceResul
         touched.update(await asyncio.to_thread(_write, state, first, written, data))
         written += len(data)
 
-    end = meta.start + timedelta(seconds=received / audio.BYTES_PER_SECOND)
-    if last_end is not None and end <= last_end:
-        return await _skip(records, directory, meta, "overlap", now)
     seconds = received / audio.BYTES_PER_SECOND
     if meta.length_s > 0 and received == 0:
         raise ValueError("stream holds no audio")
+    if received != meta.pcm_bytes:
+        raise ValueError(
+            f"stream is {received} bytes, converted audio is {meta.pcm_bytes}"
+        )
     if abs(seconds - meta.length_s) > TOLERANCE_S:
         raise ValueError(
             f"stream is {seconds:.2f} s, recording is {meta.length_s:.2f} s"
         )
+    end = meta.start + timedelta(seconds=seconds)
+    if last_end is not None and end <= last_end:
+        return await _skip(records, directory, meta, "overlap", now)
 
     for path in touched:
         await asyncio.to_thread(_fsync, path)

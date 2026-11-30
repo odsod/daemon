@@ -53,6 +53,8 @@ class Recording(_Record):
     modified: datetime
     start: datetime
     length_s: float = Field(ge=0)
+    # The size of the converted audio; the service sets it after ffmpeg.
+    pcm_bytes: int = Field(default=0, ge=0)
     format: str
     paused: bool = False
     from_host: str

@@ -125,3 +125,11 @@
   health-unreadable. `odsodctl status` lists each recorder root's last
   imported ts in text and JSON. ADR-0010 and the two PRDs name the rule,
   the faults and the status line.
+- 2026-11-30: Fix cycle 2. `ffmpeg` converts to a temp file before
+  `place`, which now requires `pcm_bytes`; a failed conversion commits
+  nothing. A device is handled once per plug-in, udisks job signals are
+  ignored, and bus errors reconnect with backoff. Unplug stops the run
+  with its own notification; only future and overlap skips warn; the
+  remote error reason reaches the disk fault. `AlreadyMounted` reuses the
+  mount, `ffprobe` errors stay local, install refuses a broken config,
+  and `ControlPath` is quoted.

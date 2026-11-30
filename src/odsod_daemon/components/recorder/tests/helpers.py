@@ -27,6 +27,7 @@ def recording(
     *,
     file: str = "REC001.WAV",
     length_s: float | None = None,
+    pcm_bytes: int | None = None,
 ) -> Recording:
     length = len(data) / audio.BYTES_PER_SECOND if length_s is None else length_s
     return Recording(
@@ -36,6 +37,7 @@ def recording(
         modified=start + timedelta(seconds=length),
         start=start,
         length_s=length,
+        pcm_bytes=len(data) if pcm_bytes is None else pcm_bytes,
         format="wav",
         paused=False,
         from_host=NAME,
