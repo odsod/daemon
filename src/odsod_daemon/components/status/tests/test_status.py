@@ -7,6 +7,7 @@ from odsod_daemon.cli import app
 from odsod_daemon.components.health.contract import (
     Backlog,
     DictationState,
+    RecorderState,
     StatusReport,
 )
 from odsod_daemon.components.status.render import render
@@ -74,7 +75,7 @@ def test_no_calendar_line_without_sources() -> None:
     assert "calendar:" not in render(report)
 
 
-def test_recorder_lines_list_each_last_import() -> None:
+def test_recorder_lines_list_each_last_import_and_waiting_audio() -> None:
     report = StatusReport(
         state="running",
         exit_code=0,
@@ -83,13 +84,20 @@ def test_recorder_lines_list_each_last_import() -> None:
         dictation=DictationState(available=True, reason="connected"),
         ts="now",
         recorders={
-            "voicetracer": "2026-11-30T22:00:00.000Z",
-            "old-recorder": None,
+            "voicetracer": RecorderState(
+                last_import="2026-11-30T22:00:00.000Z", waiting=12, seconds=240
+            ),
+            "old-recorder": RecorderState(),
         },
     )
     text = render(report)
-    assert "recorder voicetracer: last import 2026-11-30T22:00:00.000Z" in text
-    assert "recorder old-recorder: last import none" in text
+    assert (
+        "recorder voicetracer: last import 2026-11-30T22:00:00.000Z, "
+        "12 utterances (4 min) waiting" in text
+    )
+    assert (
+        "recorder old-recorder: last import none, 0 utterances (0 min) waiting" in text
+    )
 
 
 def test_status_json_lists_recorders(fake_control, monkeypatch) -> None:
@@ -101,14 +109,25 @@ def test_status_json_lists_recorders(fake_control, monkeypatch) -> None:
             mode="idle",
             dictation=DictationState(available=True, reason="connected"),
             ts="now",
-            recorders={"voicetracer": "2026-11-30T22:00:00.000Z"},
+            recorders={
+                "voicetracer": RecorderState(
+                    last_import="2026-11-30T22:00:00.000Z", waiting=12, seconds=240
+                )
+            },
         )
 
     monkeypatch.setattr("odsod_daemon.components.status.cli.report", report)
     result = CliRunner().invoke(app, ["status", "--json"])
     assert result.exit_code == 0
     assert json.loads(result.stdout)["recorders"] == {
-        "voicetracer": "2026-11-30T22:00:00.000Z"
+        "voicetracer": {
+            "last_import": "2026-11-30T22:00:00.000Z",
+            "waiting": 12,
+            "seconds": 240.0,
+        }
     }
     text = CliRunner().invoke(app, ["status"]).stdout
-    assert "recorder voicetracer: last import 2026-11-30T22:00:00.000Z" in text
+    assert (
+        "recorder voicetracer: last import 2026-11-30T22:00:00.000Z, "
+        "12 utterances (4 min) waiting" in text
+    )

@@ -139,3 +139,7 @@
   inference servers. It checks the imported host root, the utterance and
   text times, and the voicetracer transcript line. No production bug
   surfaced.
+- 2026-11-30: PRD match. The start and end notifications use the PRD
+  texts; an expired file is a `recorder-file` Warning with the
+  delete-by-hand advice; status shows each recorder's waiting utterances
+  and minutes.

@@ -165,7 +165,10 @@ async def test_the_base_places_deletes_and_ejects(root: Path, tmp_path: Path) ->
     assert [record["kind"] for record in records(root, "events/recorder")] == [
         "imported"
     ]
-    assert messages == ["Recorder: placed 1 recording (0 h 0 min). Safe to unplug."]
+    assert messages == [
+        "Recorder: sending 1 recording (0 h 0 min) to the base",
+        "Recorder: sent 1 recording. Safe to unplug.",
+    ]
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
@@ -320,7 +323,10 @@ async def test_an_unreachable_base_keeps_the_files(
     assert path.exists()
     assert not host(root).exists()
     assert fake.unmounts and fake.offs
-    assert messages == ["Recorder: base not reachable. Recordings kept."]
+    assert messages == [
+        "Recorder: sending 1 recording (0 h 0 min) to the base",
+        "Recorder: base not reachable. Recordings kept.",
+    ]
 
 
 async def noop(message: str) -> None:
@@ -377,10 +383,15 @@ async def test_only_clock_skips_are_warned(
     assert future.exists() and expired.exists()
     faults = json.loads((root / "run/health/pipeline.json").read_text())["faults"]
     assert [(fault["code"], fault["key"]) for fault in faults] == [
-        ("recorder-clock", f"{NAME}:RECORD/Personal/REC001.WAV")
+        ("recorder-clock", f"{NAME}:RECORD/Personal/REC001.WAV"),
+        ("recorder-file", f"{NAME}:RECORD/Personal/REC002.WAV"),
     ]
     assert "clock" in faults[0]["message"].lower()
-    assert "2 kept on the recorder" in messages[0]
+    assert "older than the audio period" in faults[1]["message"]
+    assert "delete it from the recorder by hand" in faults[1]["message"]
+    assert messages[-1] == (
+        "Recorder: sent 0 recordings. 2 kept on the recorder. Safe to unplug."
+    )
 
 
 async def test_a_udisks_error_does_not_escape(root: Path, tmp_path: Path) -> None:
@@ -475,16 +486,27 @@ async def test_an_unplugged_run_stops_without_file_faults(
 
     faults = json.loads((root / "run/health/pipeline.json").read_text())["faults"]
     assert not [fault for fault in faults if fault["code"] == service.FILE]
-    assert messages == ["Recorder: unplugged during transfer. Plug in again."]
+    assert messages == [
+        "Recorder: sending 2 recordings (0 h 0 min) to the base",
+        "Recorder: unplugged during transfer. Plug in again.",
+    ]
     assert not records(root, "events/recorder")
 
 
-def test_the_notification_counts_recordings_in_the_plural() -> None:
+def test_the_notifications_count_recordings_in_the_plural() -> None:
     assert (
-        service._message(1, 0, 60, False, True, False)
-        == "Recorder: placed 1 recording (0 h 1 min). Safe to unplug."
+        service._sending(1, 60)
+        == "Recorder: sending 1 recording (0 h 1 min) to the base"
     )
     assert (
-        service._message(2, 0, 60, False, True, False)
-        == "Recorder: placed 2 recordings (0 h 1 min). Safe to unplug."
+        service._sending(2, 3660)
+        == "Recorder: sending 2 recordings (1 h 1 min) to the base"
+    )
+    assert (
+        service._message(1, 0, False, True, False)
+        == "Recorder: sent 1 recording. Safe to unplug."
+    )
+    assert (
+        service._message(2, 1, False, True, False)
+        == "Recorder: sent 2 recordings. 1 kept on the recorder. Safe to unplug."
     )

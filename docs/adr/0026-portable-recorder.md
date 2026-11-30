@@ -218,6 +218,9 @@ In the recorder's host root on the base, by `place`:
 
 #### Run, on the host with the recorder
 
+- After the mount and the file list, the notification "Recorder:
+  sending N recordings (H h M min) to the base" (PRD `portable-recorder`
+  "Behavior").
 - Per file, oldest first:
   1. Convert with `ffmpeg -nostdin -i <file> -ac 1 -ar 16000 -f s16le`
      to a temp file in `state/tmp/recorder/` (on disk: 8 h is 920 MB,
@@ -233,8 +236,9 @@ In the recorder's host root on the base, by `place`:
      keep it, and name it in the notification. An error → keep it, and
      stop the run.
 - Then `Filesystem.Unmount` (it flushes the deletes), `Drive.PowerOff`,
-  and the notification "Recorder: placed N recordings (H h M min). Safe
-  to unplug." (singular "1 recording" for one).
+  and the notification "Recorder: sent N recordings. Safe to unplug."
+  (singular "1 recording" for one; "K kept on the recorder." when files
+  stay).
 - Base not reachable: no file moves, all stay on the device. Unmount,
   power off, and the notification "Recorder: base not reachable.
   Recordings kept."
@@ -281,11 +285,18 @@ In the recorder's host root on the base, by `place`:
 | Base not reachable                  | No run. Recordings stay on the device           | none; a notification       |
 | Unplugged during a run              | Stops. The next plug-in places the rest         | none; a notification       |
 | `ffmpeg` fails on a file            | Keeps the file. Others go on                    | `recorder-file` (Warning)  |
+| Older than the audio period         | `place` skips it. It stays on the device        | `recorder-file` (Warning)  |
 | Time in the future or overlap > 2 s | `place` skips it. It stays on the device        | `recorder-clock` (Warning) |
 | No disk space on the base           | `place` exits 1. Nothing is deleted             | `recorder-disk` (Error)    |
 | Unmount or power off fails          | The run is done. The notification says to eject | none; a notification       |
 
 - A Warning clears when the next run has no such file.
+- The `expired` Warning names the file and says to delete it from the
+  recorder by hand: the daemon never deletes a file the base does not
+  have.
+- `odsodctl status` shows, per recorder root, the last import time and
+  the recorder audio that waits for transcription (count and minutes of
+  utterances with no `text`).
 
 ### Config
 

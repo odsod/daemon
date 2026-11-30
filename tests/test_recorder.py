@@ -394,7 +394,10 @@ async def test_end_to_end_from_plug_in_to_transcript(
         )
 
         assert not wav.exists()
-        assert messages == ["Recorder: placed 1 recording (0 h 0 min). Safe to unplug."]
+        assert messages == [
+            "Recorder: sending 1 recording (0 h 0 min) to the base",
+            "Recorder: sent 1 recording. Safe to unplug.",
+        ]
 
         # The pipeline subprocess must not touch the real system D-Bus for a
         # recorder that only this test's fake udisks knows.

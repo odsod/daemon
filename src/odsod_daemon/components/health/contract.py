@@ -56,6 +56,15 @@ class DictationState(BaseModel):
     reason: DictationReason = None
 
 
+class RecorderState(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    last_import: str | None = None
+    # Ambient and dictation utterances with no text record.
+    waiting: int = 0
+    seconds: float = 0
+
+
 class StatusReport(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -75,8 +84,8 @@ class StatusReport(BaseModel):
     last_sync: str | None = None
     # Each configured calendar source and its state; None without sources.
     calendar: dict[str, str] | None = None
-    # Each recorder host root and its last imported ts; None without recorders.
-    recorders: dict[str, str | None] | None = None
+    # Each recorder host root; None without recorders.
+    recorders: dict[str, RecorderState] | None = None
     dev: bool = False
     commit: str | None = None
     workspace: str | None = None
