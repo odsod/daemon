@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from odsod_daemon.components.transcript import gaps
 from odsod_daemon.components.transcript.config import TranscriptConfig
-from odsod_daemon.lib import clock
+from odsod_daemon.lib import audio, clock
 
 
 def bounds(day: date, zone: ZoneInfo) -> tuple[datetime, datetime]:
@@ -38,13 +38,15 @@ def finish(
     pending: list[dict],
     held: bool,
     config: TranscriptConfig,
+    *,
+    channels: tuple[str, ...] = audio.CHANNELS,
 ) -> Literal["ready", "cap"] | None:
     start, end = bounds(day, zone)
     if now >= end + timedelta(hours=config.finish_cap_h):
         return "cap"
     if now < end + timedelta(seconds=config.finish_settle_s) or pending or held:
         return None
-    for channel in ("mic", "sys"):
+    for channel in channels:
         cursor = coverage.get(channel)
         ranges = sorted(
             (r for r in off if channel in r.channels), key=lambda r: r.start

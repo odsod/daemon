@@ -89,14 +89,21 @@ def cause(
         return "pause"
     if item.reasons:
         return item.reasons[0]
+    stop = next(
+        (
+            r
+            for r in capture
+            if r["kind"] == "stop"
+            and abs((clock.parse_iso(r["ts"]) - item.start).total_seconds()) <= 5
+        ),
+        None,
+    )
+    if stop is not None and stop.get("reason") == "recorder":
+        return "recorder"
     # An open range has no known length yet, so it is never a restart.
     if item.closed and (item.end - item.start).total_seconds() <= config.restart_max_s:
         return "restart"
-    if any(
-        r["kind"] == "stop"
-        and abs((clock.parse_iso(r["ts"]) - item.start).total_seconds()) <= 5
-        for r in capture
-    ):
+    if stop is not None:
         return "logout"
     return "unknown"
 

@@ -111,3 +111,11 @@ async def test_wait_until_times_out(tmp_path: Path) -> None:
         await audio.wait_until(
             tmp_path, "mic", HOUR + timedelta(seconds=2), poll_s=0.2, timeout_s=1
         )
+
+
+def test_channels_follow_the_audio_folders(tmp_path: Path) -> None:
+    assert audio.channels(tmp_path) == ("mic", "sys")
+    (tmp_path / "audio/mic").mkdir(parents=True)
+    assert audio.channels(tmp_path) == ("mic",)
+    (tmp_path / "audio/sys").mkdir()
+    assert audio.channels(tmp_path) == ("mic", "sys")

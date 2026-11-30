@@ -353,6 +353,15 @@ def test_capture_coverage_is_per_channel():
     assert not detect([utterance()], [], cov, capture, NOW + timedelta(seconds=1000), C)
 
 
+def test_mic_only_horizon_closes_the_trailing_interaction():
+    cov = [dict(channel="mic", end=stamp(20))]
+    capture = [event("stop", 20, channel="mic")]
+    now = NOW + timedelta(seconds=1000)
+    assert not detect([utterance()], [], cov, capture, now, C)
+    found = detect([utterance()], [], cov, capture, now, C, channels=("mic",))
+    assert [b.end_cause for b in found] == ["silence"]
+
+
 def test_front_matter_is_plain_yaml():
     """ADR-0016: front matter as in the ADR example, readable in Obsidian."""
     from datetime import UTC

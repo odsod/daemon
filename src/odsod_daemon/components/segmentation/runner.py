@@ -170,14 +170,17 @@ class ChannelRunner:
                     break  # Wait until the audio shows if this is a hole.
                 if self.hole:
                     self.emit(self.cutter.boundary(self.cursor, "end-of-audio"))
-                    self.cutter.floor = end
+                    jump = self.next_hour(self.cursor, limit)
+                    self.cursor = end if jump is None else jump
+                    self.cutter.floor = self.cursor
                 else:
                     self.emit(self.cutter.feed(self.cursor, end, 0.0))
+                    self.cursor = end
                 self.vad.reset()
             else:
                 self.hole = None
                 self.emit(self.cutter.feed(self.cursor, end, self.vad.probability(pcm)))
-            self.cursor = end
+                self.cursor = end
             advanced = True
             safe = self.cutter.safe_end
             if safe - self.last_covered >= 60:
@@ -187,6 +190,22 @@ class ChannelRunner:
         if once or idle:
             self.emit(self.cutter.boundary(self.cursor, "end-of-audio"))
             self.cover(self.cursor)
+
+    def next_hour(self, cursor: float, limit: float) -> float | None:
+        """The start of the next hour file, or ``limit``; None inside a file.
+
+        A hole that spans a missing hour file is crossed in one step. Zeros
+        inside an existing file stay frame by frame, so its silence is read.
+        """
+        moment = datetime.fromtimestamp(cursor, UTC)
+        if audio.hour_file(self.roots.state, self.channel, moment).exists():
+            return None
+        hour = audio.hour_start(moment)
+        for path in audio.hour_files(self.roots.state, self.channel):
+            start = audio._parse_hour(path)
+            if start > hour:
+                return min(start.timestamp(), limit)
+        return limit
 
     def zeros_until(self, horizon: float, limit: float, once: bool) -> bool | None:
         """True when the audio stays zero up to horizon, or to the end in once.

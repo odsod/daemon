@@ -99,3 +99,9 @@
   recording over the hour and UTC midnight, every skip reason, the 2 s cut,
   a short stream, a crash retry and `done`, and the CLI. `mise run build`
   passes.
+- 2026-11-30: R2 done. `lib.audio.channels` reads a root's channel
+  folders; transcript's day finish and echo, and interactions' horizon,
+  use them, so a mic-only root holds no line and closes its last talk.
+  Gaps name the cause `recorder`, and segmentation jumps a hole that
+  spans a missing hour file. Tests: unit, a recorder root through
+  transcript and interactions (AC-10), and the 3-day hole crossing.

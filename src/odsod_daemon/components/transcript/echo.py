@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from odsod_daemon.components.transcript.config import TranscriptConfig
-from odsod_daemon.lib import clock, textmatch
+from odsod_daemon.lib import audio, clock, textmatch
 
 
 def overlaps(record: dict, start: datetime, end: datetime) -> bool:
@@ -70,7 +70,11 @@ def decide(
     coverage: dict[str, datetime],
     now: datetime,
     config: TranscriptConfig,
+    *,
+    channels: tuple[str, ...] = audio.CHANNELS,
 ) -> Literal["hold", "drop", "keep"]:
+    if "sys" not in channels:
+        return "keep"
     start = clock.parse_iso(mic["start"]) - timedelta(seconds=config.echo_tolerance_s)
     end = clock.parse_iso(mic["end"]) + timedelta(seconds=config.echo_tolerance_s)
     waiting = (
