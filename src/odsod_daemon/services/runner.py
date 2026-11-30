@@ -12,12 +12,17 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import logging
+from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from types import ModuleType
 from typing import Any
 
 from odsod_daemon.lib import clock, config, healthfile, paths, systemd
+
+log = logging.getLogger(__name__)
 
 
 class ComponentNotBuilt(RuntimeError):
@@ -25,6 +30,12 @@ class ComponentNotBuilt(RuntimeError):
 
 
 HOST_SCAN_S = 60.0
+LOOP_TICK_S = 1.0
+LOOP_LOG_S = 0.25
+LOOP_FAULT_S = 1.0
+LOOP_SUM_S = 10.0
+LOOP_WINDOW_S = 60.0
+LOOP_CODE = "loop-stalled"
 
 
 @dataclass(frozen=True)
@@ -98,6 +109,46 @@ async def _watchdog(interval_s: float) -> None:
         systemd.sd_notify("WATCHDOG=1")
 
 
+async def _loop_lag(name: str) -> None:
+    """Warn when a service holds its event loop, and report it as a fault."""
+    health_path = paths.roots().run / f"health/{name}.json"
+    resume = clock.Resume()
+    last_resume = resume.at
+    lags: deque[tuple[float, float]] = deque()
+    faulted = False
+    reported = 0.0
+    while True:
+        began = clock.monotonic()
+        await clock.sleep(LOOP_TICK_S)
+        now = clock.monotonic()
+        resumed = resume.poll()
+        if resumed is not None and resumed != last_resume:
+            # Suspend stops the monotonic clock: this tick is not a stall.
+            last_resume = resumed
+            continue
+        lag = now - began - LOOP_TICK_S
+        if lag >= LOOP_LOG_S:
+            log.warning("event loop held %.2f s", lag)
+        lags.append((now, lag))
+        while lags and now - lags[0][0] >= LOOP_WINDOW_S:
+            lags.popleft()
+        stalled = any(value >= LOOP_FAULT_S for _, value in lags) or (
+            sum(value for _, value in lags) >= LOOP_SUM_S
+        )
+        if stalled:
+            longest = max(value for _, value in lags)
+            if not faulted or longest > reported:
+                health = healthfile.HealthFile(health_path, name)
+                health.set(LOOP_CODE, f"event loop held {longest:.2f} s")
+                health.rewrite()
+                faulted, reported = True, longest
+        elif faulted:
+            health = healthfile.HealthFile(health_path, name)
+            health.clear(LOOP_CODE)
+            health.rewrite()
+            faulted, reported = False, 0.0
+
+
 def _void_health(name: str) -> None:
     health = paths.roots().run / f"health/{name}.json"
     if health.exists():
@@ -146,15 +197,22 @@ async def run_service(spec: ServiceSpec, *, once: bool = False) -> None:
     _void_health(spec.name)
     started = [asyncio.Event() for _ in prepared]
     owns_watchdog = any(getattr(module, "WATCHDOG_OWNER", False) for module in modules)
-    async with asyncio.TaskGroup() as group:
-        for item, event in zip(prepared, started, strict=True):
-            group.create_task(_mark_started(item, event, once=False))
-        await asyncio.gather(*(event.wait() for event in started))
-        if hosted:
-            for host in hosts:
-                _start_host(group, spec.name, host, hosted)
-            group.create_task(_scan_hosts(group, spec.name, hosted, set(hosts)))
-        systemd.sd_notify("READY=1")
-        interval = systemd.watchdog_interval()
-        if interval is not None and not owns_watchdog:
-            group.create_task(_watchdog(interval))
+    # The monitor lives as long as the service, not as long as one component.
+    lag = asyncio.create_task(_loop_lag(spec.name))
+    try:
+        async with asyncio.TaskGroup() as group:
+            for item, event in zip(prepared, started, strict=True):
+                group.create_task(_mark_started(item, event, once=False))
+            await asyncio.gather(*(event.wait() for event in started))
+            if hosted:
+                for host in hosts:
+                    _start_host(group, spec.name, host, hosted)
+                group.create_task(_scan_hosts(group, spec.name, hosted, set(hosts)))
+            systemd.sd_notify("READY=1")
+            interval = systemd.watchdog_interval()
+            if interval is not None and not owns_watchdog:
+                group.create_task(_watchdog(interval))
+    finally:
+        lag.cancel()
+        with suppress(asyncio.CancelledError):
+            await lag
