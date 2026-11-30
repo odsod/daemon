@@ -49,6 +49,7 @@ async def place(name: str, meta: Recording, stream: ByteStream) -> PlaceResult:
 async def _place(state: Path, meta: Recording, stream: ByteStream) -> PlaceResult:
     now = clock.utc_now()
     directory = state / "events/recorder"
+    await asyncio.to_thread(_mkdir, directory)
     records = await asyncio.to_thread(_records, directory)
     imported = [Imported.model_validate(r) for r in records if _kind(r, "imported")]
     if _placed_before(imported, meta):
@@ -62,30 +63,58 @@ async def _place(state: Path, meta: Recording, stream: ByteStream) -> PlaceResul
     if meta.start + length < now - timedelta(days=config.load_common().retention_days):
         return await _skip(records, directory, meta, "expired", now)
 
+    first = meta.start
+    cut = 0
+    if last_end is not None and meta.start < last_end:
+        first = last_end
+        cut = round((last_end - meta.start).total_seconds() * audio.SAMPLE_RATE) * 2
+    received = 0
     written = 0
-    while chunk := await stream.read(CHUNK):
-        moment = meta.start + timedelta(seconds=written / audio.BYTES_PER_SECOND)
-        await asyncio.to_thread(_write, state, moment, chunk)
-        written += len(chunk)
-    received = written / audio.BYTES_PER_SECOND
-    if abs(received - meta.length_s) > TOLERANCE_S:
+    drop = cut
+    pending = b""
+    touched: set[Path] = set()
+    while True:
+        chunk = await stream.read(CHUNK)
+        if not chunk:
+            break
+        data = pending + chunk
+        whole = len(data) - len(data) % 2
+        pending = data[whole:]
+        data = data[:whole]
+        if not data:
+            continue
+        received += len(data)
+        if drop:
+            taken = min(drop, len(data))
+            drop -= taken
+            data = data[taken:]
+            if not data:
+                continue
+        touched.update(await asyncio.to_thread(_write, state, first, written, data))
+        written += len(data)
+
+    end = meta.start + timedelta(seconds=received / audio.BYTES_PER_SECOND)
+    if last_end is not None and end <= last_end:
+        return await _skip(records, directory, meta, "overlap", now)
+    seconds = received / audio.BYTES_PER_SECOND
+    if meta.length_s > 0 and received == 0:
+        raise ValueError("stream holds no audio")
+    if abs(seconds - meta.length_s) > TOLERANCE_S:
         raise ValueError(
-            f"stream is {received:.2f} s, recording is {meta.length_s:.2f} s"
+            f"stream is {seconds:.2f} s, recording is {meta.length_s:.2f} s"
         )
 
-    for path in _hour_files(state, meta.start, received):
+    for path in touched:
         await asyncio.to_thread(_fsync, path)
 
-    end = meta.start + length
-    first = meta.start if last_end is None else max(meta.start, last_end)
-    starts = streams.day_path(state / "events/capture", meta.start.date())
+    starts = streams.day_path(state / "events/capture", first.date())
     stops = streams.day_path(state / "events/capture", end.date())
-    imported_path = streams.day_path(directory, meta.start.date())
+    imported_path = streams.day_path(directory, now.date())
     await asyncio.to_thread(
         _append,
         starts,
         CaptureStart(
-            ts=clock.iso(meta.start),
+            ts=clock.iso(first),
             channel="mic",
             audio_start=clock.iso(first),
             prev_end=None if last_end is None else clock.iso(last_end),
@@ -128,14 +157,8 @@ async def _skip(
     reason: str,
     now: datetime,
 ) -> PlaceResult:
-    recorded = any(
-        _kind(record, "skipped")
-        and record.get("file") == meta.file
-        and record.get("reason") == reason
-        for record in records
-    )
-    if not recorded:
-        path = streams.day_path(directory, meta.start.date())
+    if not _skip_recorded(records, meta, reason):
+        path = streams.day_path(directory, now.date())
         await asyncio.to_thread(
             _append_one,
             path,
@@ -146,25 +169,63 @@ async def _skip(
     return PlaceResult(result="skipped", reason=reason)
 
 
-def _write(state: Path, start: datetime, data: bytes) -> None:
-    """Write audio at its time offsets, split at the hour, forward only."""
-    moment = start
+def _skip_recorded(records: list[dict[str, Any]], meta: Recording, reason: str) -> bool:
+    for record in records:
+        if not _kind(record, "skipped"):
+            continue
+        try:
+            saved = Skipped.model_validate(record)
+        except ValueError:
+            continue
+        if (saved.file, saved.created, saved.size, saved.reason) == (
+            meta.file,
+            meta.created,
+            meta.size,
+            reason,
+        ):
+            return True
+    return False
+
+
+def _mkdir(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+
+HOUR_BYTES = 3600 * audio.BYTES_PER_SECOND
+
+
+def _write(state: Path, start: datetime, offset: int, data: bytes) -> list[Path]:
+    """Write ``data`` at ``offset`` bytes after ``start``, split at the hour.
+
+    The byte offset is an integer so a sample never moves: only the hour
+    file is derived from a time.
+    """
+    if len(data) % 2:
+        raise ValueError("audio must be whole samples")
+    moment = audio.hour_start(start)
+    position = _offset(start) + offset
     cursor = 0
+    touched: list[Path] = []
     while cursor < len(data):
-        room = (audio.hour_end(moment) - moment).total_seconds()
-        take = min(len(data) - cursor, max(2, int(room * audio.BYTES_PER_SECOND)))
+        while position >= HOUR_BYTES:
+            moment = audio.hour_end(moment)
+            position -= HOUR_BYTES
+        take = min(len(data) - cursor, HOUR_BYTES - position)
         take -= take % 2
-        _piece(state, moment, data[cursor : cursor + take])
+        if take <= 0:
+            raise ValueError("audio write is not sample aligned")
+        path = audio.hour_file(state, "mic", moment)
+        _piece(path, position, data[cursor : cursor + take])
+        touched.append(path)
         cursor += take
-        moment = audio.hour_end(moment)
+        position += take
+    return touched
 
 
-def _piece(state: Path, moment: datetime, data: bytes) -> None:
-    path = audio.hour_file(state, "mic", moment)
-    for directory in (state / "audio", path.parent):
+def _piece(path: Path, offset: int, data: bytes) -> None:
+    for directory in (path.parents[1], path.parent):
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(directory, 0o700)
-    offset = _offset(moment)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
     try:
         size = os.fstat(fd).st_size
@@ -179,9 +240,9 @@ def _piece(state: Path, moment: datetime, data: bytes) -> None:
 
 
 def _offset(moment: datetime) -> int:
-    """Byte offset of a time inside its hour, aligned to a sample."""
+    """Byte offset of a sample-aligned time inside its hour."""
     seconds = (moment - audio.hour_start(moment)).total_seconds()
-    offset = int(seconds * audio.BYTES_PER_SECOND)
+    offset = round(seconds * audio.BYTES_PER_SECOND)
     return offset - offset % 2
 
 
@@ -192,16 +253,6 @@ def _pwrite_all(fd: int, data: bytes, offset: int) -> None:
             raise OSError("short write to the audio buffer")
         data = data[written:]
         offset += written
-
-
-def _hour_files(state: Path, start: datetime, seconds: float) -> list[Path]:
-    files: list[Path] = []
-    end = start + timedelta(seconds=seconds)
-    moment = start
-    while moment < end:
-        files.append(audio.hour_file(state, "mic", moment))
-        moment = audio.hour_end(moment)
-    return list(dict.fromkeys(files))
 
 
 def _fsync(path: Path) -> None:

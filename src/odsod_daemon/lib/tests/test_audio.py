@@ -113,9 +113,11 @@ async def test_wait_until_times_out(tmp_path: Path) -> None:
         )
 
 
-def test_channels_follow_the_audio_folders(tmp_path: Path) -> None:
+def test_channels_come_from_the_recorder_root(tmp_path: Path) -> None:
     assert audio.channels(tmp_path) == ("mic", "sys")
+    # Capture and sync make the audio folders one after the other, so they
+    # never decide a host's channels.
     (tmp_path / "audio/mic").mkdir(parents=True)
-    assert audio.channels(tmp_path) == ("mic",)
-    (tmp_path / "audio/sys").mkdir()
     assert audio.channels(tmp_path) == ("mic", "sys")
+    (tmp_path / "events/recorder").mkdir(parents=True)
+    assert audio.channels(tmp_path) == ("mic",)

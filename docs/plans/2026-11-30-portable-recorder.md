@@ -69,8 +69,6 @@
 - `install --system`: polkit rule from the owner's config serials; no
   rule with no devices.
 - `health/snapshot.py` `SEVERITY`: the four codes; ADR-0010 fault table.
-- Recorder root backlog fault only when the backlog has not shrunk for
-  10 min.
 - `odsodctl status`: last `imported` time per recorder root.
 - `install-and-upgrade` and `health-and-control` PRDs: one line each.
 - Review: Neon on R3 and R4, then a fix cycle.
@@ -114,3 +112,10 @@
   (AC-6), a base import, a kept file on a failed place (AC-3), mount
   denial, a clock skip that clears, and an unreachable base over the
   fake ssh. `mise run build` passes.
+- 2026-11-30: Fix cycle 1. `place` buffers odd chunks, rejects an empty
+  stream for a recording with a length, derives the end and records from
+  the bytes read, cuts an overlap explicitly from the previous end, and
+  skips a recording that ends inside the cut. Skips dedupe by recording,
+  and `events/recorder` is keyed by the record's `ts`. `audio.channels`
+  reads `events/recorder`, which `place` creates. Tests cover each
+  finding and two concurrent places on one host root.

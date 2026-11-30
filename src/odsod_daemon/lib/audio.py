@@ -38,11 +38,10 @@ def hour_file(state_root: Path, channel: str, moment: datetime) -> Path:
 
 
 def channels(state_root: Path) -> tuple[str, ...]:
-    """The channel folders under ``audio/``, mic first; none means both."""
-    found = tuple(
-        channel for channel in CHANNELS if (state_root / "audio" / channel).is_dir()
-    )
-    return found or CHANNELS
+    """A recorder root has only ``mic``; any other root has both channels."""
+    if (state_root / "events/recorder").is_dir():
+        return ("mic",)
+    return CHANNELS
 
 
 def _parse_hour(path: Path) -> datetime:
