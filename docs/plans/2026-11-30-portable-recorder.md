@@ -133,3 +133,9 @@
   remote error reason reaches the disk fault. `AlreadyMounted` reuses the
   mount, `ffprobe` errors stay local, install refuses a broken config,
   and `ControlPath` is quoted.
+- 2026-11-30: System test done. A fake mount with a 48 kHz stereo WAV
+  goes through the real recorder service (real ffmpeg, fake udisks),
+  then `run speech --once` and `run pipeline --once` with the fake
+  inference servers. It checks the imported host root, the utterance and
+  text times, and the voicetracer transcript line. No production bug
+  surfaced.

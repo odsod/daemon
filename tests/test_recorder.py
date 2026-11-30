@@ -8,23 +8,31 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import shutil
+import subprocess
+import wave
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pytest
 
 from odsod_daemon.components.interactions import boundaries
 from odsod_daemon.components.interactions.config import InteractionsConfig
 from odsod_daemon.components.interactions.service import run as interactions_run
+from odsod_daemon.components.recorder import service
+from odsod_daemon.components.recorder.config import Device, RecorderConfig
 from odsod_daemon.components.recorder.contract import Recording
 from odsod_daemon.components.recorder.place import place
+from odsod_daemon.components.recorder.udisks import Candidate
 from odsod_daemon.components.segmentation.config import Speech
 from odsod_daemon.components.segmentation.runner import ChannelRunner
-from odsod_daemon.components.transcript.config import TranscriptConfig
+from odsod_daemon.components.transcript.config import TranscriptConfig, local_zone
 from odsod_daemon.components.transcript.contract import parse_file
 from odsod_daemon.components.transcript.writer import run as transcript_run
-from odsod_daemon.lib import audio, clock, paths, streams
+from odsod_daemon.lib import audio, clock, inference, paths, streams
 
 NAME = "voicetracer"
 NOW = datetime(2026, 11, 30, 22, 0, tzinfo=UTC)
@@ -257,3 +265,158 @@ async def test_segmentation_jumps_a_sparse_hole(
     assert rows[1]["cut"] == "end-of-audio"
     assert clock.parse_iso(rows[1]["start"]) == second_start
     assert clock.parse_iso(rows[1]["end"]) == second_start + timedelta(seconds=2)
+
+
+SERIAL = "CA4512482ADF0FEEEE"
+AUDIO = Path(__file__).parent / "testdata/audio"
+PAIRS = Path(inference.__file__).parent / "testdata"
+
+
+class FakeUdisks:
+    def __init__(self, mount: Path) -> None:
+        self.mount_point = mount
+
+    async def candidates(self) -> list[Candidate]:
+        return [Candidate(SERIAL, "/block", "/drive", self.mount_point)]
+
+    async def changed(self) -> None:
+        await asyncio.sleep(3600)
+
+    async def mount(self, candidate: Candidate) -> Path:
+        return self.mount_point
+
+    async def unmount(self, candidate: Candidate) -> None:
+        return None
+
+    async def power_off(self, candidate: Candidate) -> None:
+        return None
+
+    async def close(self) -> None:
+        return None
+
+
+def pair(name: str) -> dict:
+    return json.loads((PAIRS / f"{name}.json").read_text())
+
+
+def configure_end_to_end(root: Path, whisper, llama, serial: str) -> None:
+    (root / "config/config.json").write_text(
+        json.dumps(
+            {
+                "common": {
+                    "host": "desktop",
+                    "role": "base",
+                    "retention_days": 14,
+                    "inference": {
+                        "whisper_url": whisper.url + inference.WHISPER_PATH,
+                        "llama_url": llama.url + inference.LLAMA_PATH,
+                    },
+                },
+                "speech": {"segmentation": {"min_silence_ms": 800}},
+                "recorder": {
+                    "devices": [
+                        {
+                            "name": NAME,
+                            "serial": serial,
+                            "profile": "philips-dvt",
+                        }
+                    ]
+                },
+            }
+        )
+    )
+
+
+def speech_wav(path: Path, start: datetime) -> float:
+    """A 48 kHz stereo WAV from the Swedish fixture, made with the wave module."""
+    with wave.open(str(AUDIO / "sv-udhr-article1.wav")) as wav:
+        pcm = wav.readframes(wav.getnframes())
+    samples = np.frombuffer(pcm, dtype="<i2")
+    upsampled = np.repeat(samples, 3)
+    stereo = np.column_stack((upsampled, upsampled)).astype("<i2").tobytes()
+    path.parent.mkdir(parents=True)
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(2)
+        wav.setsampwidth(2)
+        wav.setframerate(48_000)
+        wav.writeframes(stereo)
+    length = len(samples) / 16_000
+    modified = start + timedelta(seconds=length)
+    os.utime(path, (modified.timestamp(), modified.timestamp()))
+    return length
+
+
+def drain(target: str) -> None:
+    result = subprocess.run(
+        ["timeout", "40", "uv", "run", "odsodctl", "run", target, "--once"],
+        capture_output=True,
+        text=True,
+        timeout=45,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def host_records(host: Path, stream: str) -> list[dict]:
+    return [
+        record
+        for path in sorted((host / stream).glob("*.jsonl"))
+        for record in streams.read_day(path)
+    ]
+
+
+@pytest.mark.looptime(False)
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
+async def test_end_to_end_from_plug_in_to_transcript(
+    temp_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plug-in gives a transcript line at the recording's time (AC-5, AC-10)."""
+    monkeypatch.setenv("TZ", "UTC")
+    whisper = inference.ReplayServer([pair("whisper-sv-verbose") for _ in range(30)])
+    llama = inference.ReplayServer([pair("llama-cleanup-ambient") for _ in range(30)])
+    try:
+        configure_end_to_end(temp_root, whisper, llama, SERIAL)
+        mount = temp_root.parent / "mount"
+        start = clock.utc_now().replace(microsecond=0) - timedelta(hours=1)
+        wav = mount / "RECORD/Personal/REC001.WAV"
+        speech_wav(wav, start)
+        messages: list[str] = []
+
+        async def notify(message: str) -> None:
+            messages.append(message)
+
+        await service.run(
+            RecorderConfig(
+                devices=[Device(name=NAME, serial=SERIAL, profile="philips-dvt")]
+            ),
+            once=True,
+            udisks=FakeUdisks(mount),
+            notify=notify,
+        )
+
+        assert not wav.exists()
+        assert messages == [
+            "Recorder: placed 1 recordings (0 h 0 min). Safe to unplug."
+        ]
+
+        await asyncio.to_thread(drain, "speech")
+        await asyncio.to_thread(drain, "pipeline")
+
+        host = temp_root / "state/hosts" / NAME
+        utterances = host_records(host, "utterances/ambient")
+        texts = host_records(host, "text")
+        assert utterances and texts
+        assert abs(clock.parse_iso(utterances[0]["start"]) - start) <= timedelta(
+            seconds=5
+        )
+        assert abs(clock.parse_iso(texts[0]["start"]) - start) <= timedelta(seconds=5)
+
+        zone = local_zone()
+        day = start.astimezone(zone).date()
+        transcript = host / "documents/transcripts" / f"{day}-{NAME}.md"
+        lines = parse_file(transcript.read_text())
+        microphone = [line for line in lines if line.tag == "mic"]
+        assert microphone
+        assert abs(microphone[0].time - start.astimezone(zone)) <= timedelta(seconds=5)
+    finally:
+        whisper.close()
+        llama.close()
