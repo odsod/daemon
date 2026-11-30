@@ -8,10 +8,11 @@ internals.
 
 from __future__ import annotations
 
+import asyncio
 import fcntl
 import os
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
@@ -41,30 +42,30 @@ async def place(name: str, meta: Recording, stream: ByteStream) -> PlaceResult:
     paths.check_host(name)
     with paths.host(name):
         roots = paths.roots()
-        with _lock(roots.run / LOCK):
+        async with _lock(roots.run / LOCK):
             return await _place(roots.state, meta, stream)
 
 
 async def _place(state: Path, meta: Recording, stream: ByteStream) -> PlaceResult:
     now = clock.utc_now()
     directory = state / "events/recorder"
-    records = _records(directory)
+    records = await asyncio.to_thread(_records, directory)
     imported = [Imported.model_validate(r) for r in records if _kind(r, "imported")]
     if _placed_before(imported, meta):
         return PlaceResult(result="done")
     if meta.start > now + timedelta(seconds=FUTURE_S):
-        return _skip(records, directory, meta, "future", now)
+        return await _skip(records, directory, meta, "future", now)
     last_end = max((record.end for record in imported), default=None)
     if last_end is not None and meta.start < last_end - timedelta(seconds=OVERLAP_S):
-        return _skip(records, directory, meta, "overlap", now)
+        return await _skip(records, directory, meta, "overlap", now)
     length = timedelta(seconds=meta.length_s)
     if meta.start + length < now - timedelta(days=config.load_common().retention_days):
-        return _skip(records, directory, meta, "expired", now)
+        return await _skip(records, directory, meta, "expired", now)
 
     written = 0
     while chunk := await stream.read(CHUNK):
         moment = meta.start + timedelta(seconds=written / audio.BYTES_PER_SECOND)
-        _write(state, moment, chunk)
+        await asyncio.to_thread(_write, state, moment, chunk)
         written += len(chunk)
     received = written / audio.BYTES_PER_SECOND
     if abs(received - meta.length_s) > TOLERANCE_S:
@@ -73,13 +74,15 @@ async def _place(state: Path, meta: Recording, stream: ByteStream) -> PlaceResul
         )
 
     for path in _hour_files(state, meta.start, received):
-        _fsync(path)
+        await asyncio.to_thread(_fsync, path)
 
     end = meta.start + length
     first = meta.start if last_end is None else max(meta.start, last_end)
     starts = streams.day_path(state / "events/capture", meta.start.date())
     stops = streams.day_path(state / "events/capture", end.date())
-    streams.append(
+    imported_path = streams.day_path(directory, meta.start.date())
+    await asyncio.to_thread(
+        _append,
         starts,
         CaptureStart(
             ts=clock.iso(meta.start),
@@ -87,22 +90,15 @@ async def _place(state: Path, meta: Recording, stream: ByteStream) -> PlaceResul
             audio_start=clock.iso(first),
             prev_end=None if last_end is None else clock.iso(last_end),
         ).model_dump(mode="json"),
-    )
-    streams.append(
         stops,
         CaptureStop(ts=clock.iso(end), channel="mic", reason="recorder").model_dump(
             mode="json"
         ),
-    )
-    imported_path = streams.day_path(directory, meta.start.date())
-    streams.append(
         imported_path,
         Imported(ts=clock.iso(now), end=end, **meta.model_dump()).model_dump(
             mode="json"
         ),
     )
-    for path in dict.fromkeys((starts, stops, imported_path)):
-        _fsync(path)
     return PlaceResult(result="placed")
 
 
@@ -125,7 +121,7 @@ def _placed_before(imported: list[Imported], meta: Recording) -> bool:
     )
 
 
-def _skip(
+async def _skip(
     records: list[dict[str, Any]],
     directory: Path,
     meta: Recording,
@@ -140,13 +136,13 @@ def _skip(
     )
     if not recorded:
         path = streams.day_path(directory, meta.start.date())
-        streams.append(
+        await asyncio.to_thread(
+            _append_one,
             path,
             Skipped(ts=clock.iso(now), reason=reason, **meta.model_dump()).model_dump(
                 mode="json"
             ),
         )
-        _fsync(path)
     return PlaceResult(result="skipped", reason=reason)
 
 
@@ -221,14 +217,34 @@ def _fsync(path: Path) -> None:
         os.close(fd)
 
 
-@contextmanager
-def _lock(path: Path) -> Iterator[None]:
-    """One place per host root at a time."""
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+@asynccontextmanager
+async def _lock(path: Path) -> AsyncIterator[None]:
+    """One place per host root at a time. Hold it off the event loop."""
+    await asyncio.to_thread(path.parent.mkdir, parents=True, exist_ok=True, mode=0o700)
+    fd = await asyncio.to_thread(os.open, path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        await asyncio.to_thread(fcntl.flock, fd, fcntl.LOCK_EX)
         yield
     finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
+        await asyncio.to_thread(fcntl.flock, fd, fcntl.LOCK_UN)
+        await asyncio.to_thread(os.close, fd)
+
+
+def _append(
+    starts: Path,
+    start: dict[str, Any],
+    stops: Path,
+    stop: dict[str, Any],
+    imported: Path,
+    record: dict[str, Any],
+) -> None:
+    streams.append(starts, start)
+    streams.append(stops, stop)
+    streams.append(imported, record)
+    for path in dict.fromkeys((starts, stops, imported)):
+        _fsync(path)
+
+
+def _append_one(path: Path, record: dict[str, Any]) -> None:
+    streams.append(path, record)
+    _fsync(path)

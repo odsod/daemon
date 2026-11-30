@@ -1,13 +1,29 @@
 """Place recordings from a portable recorder into its host root.
 
 SUBSYSTEM: recorder
-Reads: events/recorder, common config, the recording stream on stdin.
-Writes: audio/mic, events/capture, events/recorder, run/place.lock.
+Reads: udisks2 over the system bus, the recorder's files, common config.
+Writes: the base's host root through ``place``, run/health/pipeline.json;
+it deletes imported files from the recorder and ejects it.
 ADR: docs/adr/0026-portable-recorder.md
 """
 
-from odsod_daemon.components.recorder.config import RecorderConfig as CONFIG_MODEL
+from __future__ import annotations
+
+import logging
+
+from odsod_daemon.components.recorder import service
+from odsod_daemon.components.recorder.config import RecorderConfig
 
 SUBSYSTEM = "recorder"
+CONFIG_MODEL = RecorderConfig
 
-__all__ = ["CONFIG_MODEL"]
+log = logging.getLogger(__name__)
+
+__all__ = ["CONFIG_MODEL", "run"]
+
+
+async def run(config: RecorderConfig, *, once: bool = False) -> None:
+    if not config.devices:
+        log.info("no recorder devices configured: recorder off")
+        return
+    await service.run(config, once=once)

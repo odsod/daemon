@@ -105,3 +105,12 @@
   Gaps name the cause `recorder`, and segmentation jumps a hole that
   spans a missing hour file. Tests: unit, a recorder root through
   transcript and interactions (AC-10), and the 3-day hole crossing.
+- 2026-11-30: R3 done. `udisks.py` (the protocol and the system-bus
+  `GetManagedObjects` with `InterfacesAdded`/`InterfacesRemoved`),
+  `profiles.py` (`philips-dvt` FAT times, WAV/MP3 length, paused) and
+  `service.py` (mount, ffmpeg, place, delete, eject, notify, faults).
+  `recorder` runs in `pipeline` on the base and a satellite; `place` now
+  does its file I/O and flock off the event loop. Tests: unknown serial
+  (AC-6), a base import, a kept file on a failed place (AC-3), mount
+  denial, a clock skip that clears, and an unreachable base over the
+  fake ssh. `mise run build` passes.
