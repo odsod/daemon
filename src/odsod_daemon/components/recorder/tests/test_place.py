@@ -470,3 +470,37 @@ async def test_two_places_on_one_host_root_wait_in_turn(root: Path) -> None:
         if record["kind"] == "imported"
     ]
     assert len(imported) == 2
+
+
+async def test_the_converted_size_must_match_the_bytes_read(root: Path) -> None:
+    state = root / "state/hosts" / NAME
+    start = utc(2026, 11, 30, 21, 0)
+    data = tone(2)
+
+    with pytest.raises(ValueError, match="converted audio"):
+        await place(
+            NAME,
+            recording(start, data, pcm_bytes=len(data) + 2),
+            stream(data),
+        )
+
+    assert not (state / "events/capture").exists()
+
+
+async def test_a_truncated_stream_on_a_cut_overlap_is_an_error(root: Path) -> None:
+    state = root / "state/hosts" / NAME
+    first = utc(2026, 11, 30, 21, 0)
+    first_data = tone(60)
+    await place(NAME, recording(first, first_data), stream(first_data))
+
+    second = first + timedelta(seconds=59)
+    short = tone(1, seed=1)
+    with pytest.raises(ValueError, match="stream is"):
+        await place(
+            NAME,
+            recording(second, short, file="REC002.WAV", length_s=60),
+            stream(short),
+        )
+
+    skipped = [r for r in day(state, "recorder", NOW) if r["kind"] == "skipped"]
+    assert skipped == []

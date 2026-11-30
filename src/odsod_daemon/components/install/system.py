@@ -20,7 +20,7 @@ from pathlib import Path
 
 from odsod_daemon.components.keys.contract import C_SOURCE_DIR, SYSTEM_UNIT
 from odsod_daemon.components.recorder.contract import RecorderConfig
-from odsod_daemon.lib import config, paths
+from odsod_daemon.lib import documents, paths
 
 BINARY_NAME = "odsod-daemon-keys"
 BINARY_PATH = Path("usr/local/bin") / BINARY_NAME
@@ -131,16 +131,29 @@ def _lchown(path: str, uid: int, gid: int) -> None:
 
 
 def _recorder_serials(env: Mapping[str, str], uid: int) -> list[str]:
-    """The set-up serials in the owner's recorder config, or none."""
+    """The set-up serials in the owner's recorder config, or none.
+
+    A config file that exists but cannot be read or validated stops the
+    install, so a typo never removes a working polkit rule.
+    """
     local = {key: value for key, value in env.items() if key != "XDG_CONFIG_HOME"}
     local["HOME"] = pwd.getpwuid(uid).pw_dir
     roots = paths.local_roots(local)
     if not roots.config_file.exists():
         return []
     try:
-        section = config.section("recorder", RecorderConfig, roots=roots)
-    except config.ConfigError, ValueError:
+        raw = documents.read_json(roots.config_file)
+    except (OSError, ValueError) as error:
+        raise SystemError(f"cannot read {roots.config_file}: {error}") from error
+    recorder = raw.get("recorder") if isinstance(raw, dict) else None
+    if recorder is None:
         return []
+    if not isinstance(recorder, dict):
+        raise SystemError(f"{roots.config_file}: section 'recorder' must be an object")
+    try:
+        section = RecorderConfig.model_validate(recorder)
+    except ValueError as error:
+        raise SystemError(f"{roots.config_file}: recorder section: {error}") from error
     return [device.serial for device in section.devices if device.serial]
 
 

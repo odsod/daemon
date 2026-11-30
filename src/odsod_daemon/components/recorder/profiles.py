@@ -68,22 +68,25 @@ def length_s(path: Path) -> float:
         except (wave.Error, EOFError) as error:
             raise ProfileError(f"{path.name}: {error}") from error
     if path.suffix.upper() == ".MP3":
-        result = subprocess.run(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                "-show_entries",
-                "format=duration",
-                "-of",
-                "default=noprint_wrappers=1:nokey=1",
-                str(path),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=FFPROBE_TIMEOUT_S,
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format=duration",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                    str(path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=FFPROBE_TIMEOUT_S,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ProfileError(f"{path.name}: {error}") from error
         try:
             duration = float(result.stdout.strip())
         except ValueError as error:
@@ -123,6 +126,7 @@ class Profile:
             modified=to_utc(stat.st_mtime, zone),
             start=to_utc(start, zone),
             length_s=length,
+            pcm_bytes=0,
             format=path.suffix.lower().lstrip("."),
             paused=is_paused(birth, stat.st_ctime, stat.st_mtime, length),
             from_host=from_host,

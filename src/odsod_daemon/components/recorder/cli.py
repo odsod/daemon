@@ -31,6 +31,8 @@ def place_command(
     try:
         result = asyncio.run(place(name, Recording.model_validate_json(meta), stream))
     except (OSError, ValueError) as error:
-        typer.echo(json.dumps({"result": "error", "reason": str(error)}))
+        payload = json.dumps({"result": "error", "reason": str(error)})
+        typer.echo(payload)
+        typer.echo(payload, err=True)
         raise typer.Exit(1) from error
     typer.echo(result.model_dump_json())

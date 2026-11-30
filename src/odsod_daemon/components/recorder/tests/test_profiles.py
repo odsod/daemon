@@ -88,3 +88,19 @@ def test_profile_ignores_lower_case_names(tmp_path: Path) -> None:
     mount = tmp_path / "mount"
     make_wav(mount / "RECORD/Personal/rec001.WAV", 1)
     assert profiles.PROFILES["philips-dvt"].paths(mount) == []
+
+
+def test_ffprobe_timeout_is_a_profile_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    mp3 = tmp_path / "REC001.MP3"
+    mp3.write_bytes(b"\xff\xfb" * 100)
+
+    def slow(*args: object, **kwargs: object) -> object:
+        raise subprocess.TimeoutExpired(cmd="ffprobe", timeout=30.0)
+
+    monkeypatch.setattr(profiles.subprocess, "run", slow)
+    with pytest.raises(profiles.ProfileError):
+        profiles.length_s(mp3)

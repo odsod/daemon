@@ -7,6 +7,7 @@ import json
 import os
 import shlex
 import shutil
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -214,30 +215,33 @@ async def test_a_place_error_keeps_the_file(
     assert fake.unmounts and fake.offs
 
 
-async def test_an_ffmpeg_error_keeps_the_file_and_goes_on(
+async def test_a_failed_conversion_commits_nothing(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """ADR Run step 1: a nonzero ffmpeg leaves no imported record behind."""
     configure(root)
     mount = tmp_path / "mount"
     path = put(mount, NOW - timedelta(hours=1))
     fake = FakeUdisks(mount)
 
-    async def broken(source: Path) -> asyncio.subprocess.Process:
-        process = await asyncio.create_subprocess_exec(
+    async def broken(source: Path, destination: Path) -> asyncio.subprocess.Process:
+        destination.write_bytes(bytes(32_000))
+        return await asyncio.create_subprocess_exec(
             "sh",
             "-c",
-            "exit 1",
+            "echo 'I/O error' >&2; exit 1",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        return process
 
-    monkeypatch.setattr(service, "ffmpeg", broken)
+    monkeypatch.setattr(service, "convert", broken)
     await service.run(settings(), once=True, udisks=fake, notify=noop)
 
     assert path.exists()
+    assert not (host(root) / "events/recorder").joinpath("*.jsonl").exists()
     faults = json.loads((root / "run/health/pipeline.json").read_text())["faults"]
     assert [fault["code"] for fault in faults] == ["recorder-file"]
+    assert not list((root / "state/tmp/recorder").glob("*.pcm"))
 
 
 async def test_a_denied_mount_sets_the_fault(root: Path, tmp_path: Path) -> None:
@@ -269,6 +273,7 @@ def test_remote_command_quotes_the_remote_arguments(root: Path) -> None:
         modified=NOW,
         start=NOW,
         length_s=1,
+        pcm_bytes=10,
         format="wav",
         from_host="test-host",
     )
@@ -320,3 +325,155 @@ async def test_an_unreachable_base_keeps_the_files(
 
 async def noop(message: str) -> None:
     return None
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
+async def test_the_remote_error_reason_sets_the_disk_fault(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A satellite's ENOSPC reason arrives on stdout, not stderr."""
+    configure(root, role="satellite")
+    mount = tmp_path / "mount"
+    path = put(mount, NOW - timedelta(hours=1))
+    fake = FakeUdisks(mount)
+    script = (
+        "import json, sys; sys.stdin.buffer.read(); "
+        "print(json.dumps({'result': 'error', 'reason': "
+        "'[Errno 28] No space left on device'})); sys.exit(1)"
+    )
+    monkeypatch.setattr(
+        service, "remote_command", lambda *args: [sys.executable, "-c", script]
+    )
+
+    await service.run(settings(), once=True, udisks=fake, notify=noop)
+
+    assert path.exists()
+    faults = json.loads((root / "run/health/pipeline.json").read_text())["faults"]
+    assert [fault["code"] for fault in faults] == ["recorder-disk"]
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
+async def test_only_clock_skips_are_warned(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An expired recording is kept and counted, but is no clock fault."""
+    configure(root)
+    mount = tmp_path / "mount"
+    future = put(mount, NOW + timedelta(hours=1), "REC001.WAV")
+    expired = put(mount, NOW - timedelta(days=30), "REC002.WAV")
+
+    async def skip(name: str, meta: Recording, stream: object) -> PlaceResult:
+        reason = "future" if meta.file.endswith("REC001.WAV") else "expired"
+        return PlaceResult(result="skipped", reason=reason)
+
+    monkeypatch.setattr(service, "place", skip)
+    messages: list[str] = []
+
+    async def notify(message: str) -> None:
+        messages.append(message)
+
+    await service.run(settings(), once=True, udisks=FakeUdisks(mount), notify=notify)
+
+    assert future.exists() and expired.exists()
+    faults = json.loads((root / "run/health/pipeline.json").read_text())["faults"]
+    assert [(fault["code"], fault["key"]) for fault in faults] == [
+        ("recorder-clock", f"{NAME}:RECORD/Personal/REC001.WAV")
+    ]
+    assert "clock" in faults[0]["message"].lower()
+    assert "2 kept on the recorder" in messages[0]
+
+
+async def test_a_udisks_error_does_not_escape(root: Path, tmp_path: Path) -> None:
+    configure(root)
+
+    class Down:
+        def __init__(self) -> None:
+            self.closed = 0
+
+        async def candidates(self) -> list[Candidate]:
+            raise service.UdisksError("service unknown")
+
+        async def changed(self) -> None:
+            raise AssertionError("changed after a failed scan")
+
+        async def mount(self, candidate: Candidate) -> Path:
+            raise AssertionError("mount after a failed scan")
+
+        async def unmount(self, candidate: Candidate) -> None:
+            raise AssertionError
+
+        async def power_off(self, candidate: Candidate) -> None:
+            raise AssertionError
+
+        async def close(self) -> None:
+            self.closed += 1
+
+    fake = Down()
+    await service.run(settings(), once=True, udisks=fake, notify=noop)
+
+    assert fake.closed == 1
+
+
+async def test_a_device_is_handled_once_per_plug_in(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configure(root)
+    mount = tmp_path / "mount"
+    put(mount, NOW - timedelta(hours=1))
+
+    class Stop(Exception):
+        pass
+
+    class Busy(FakeUdisks):
+        def __init__(self, mount: Path) -> None:
+            super().__init__(mount)
+            self.waits = 0
+
+        async def changed(self) -> None:
+            self.waits += 1
+            if self.waits > 3:
+                raise Stop
+            return
+
+    async def skip(name: str, meta: Recording, stream: object) -> PlaceResult:
+        return PlaceResult(result="skipped", reason="future")
+
+    monkeypatch.setattr(service, "place", skip)
+    fake = Busy(mount)
+    with pytest.raises(Stop):
+        await service.run(settings(), once=False, udisks=fake, notify=noop)
+
+    assert len(fake.mounts) == 1
+    assert fake.waits == 4
+
+
+async def test_an_unplugged_run_stops_without_file_faults(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configure(root)
+    mount = tmp_path / "mount"
+    put(mount, NOW - timedelta(hours=1), "REC001.WAV")
+    put(mount, NOW - timedelta(minutes=30), "REC002.WAV")
+
+    async def broken(source: Path, destination: Path) -> asyncio.subprocess.Process:
+        shutil.rmtree(mount)
+        return await asyncio.create_subprocess_exec(
+            "sh",
+            "-c",
+            "echo 'Input/output error' >&2; exit 1",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+    monkeypatch.setattr(service, "convert", broken)
+    messages: list[str] = []
+
+    async def notify(message: str) -> None:
+        messages.append(message)
+
+    await service.run(settings(), once=True, udisks=FakeUdisks(mount), notify=notify)
+
+    faults = json.loads((root / "run/health/pipeline.json").read_text())["faults"]
+    assert not [fault for fault in faults if fault["code"] == service.FILE]
+    assert messages == ["Recorder: unplugged during transfer. Plug in again."]
+    assert not records(root, "events/recorder")
