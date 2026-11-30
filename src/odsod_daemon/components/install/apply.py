@@ -135,6 +135,31 @@ class ApplyError(RuntimeError):
     """An install failed at a named step without replacing current."""
 
 
+def base_host(roots: paths.Roots) -> bool:
+    """The calendar timer runs on the base only (ADR-0027)."""
+    if not roots.config_file.exists():
+        return True
+    try:
+        return config.load_common(roots).role == "base"
+    except config.ConfigError, ValueError:
+        return True
+
+
+def calendar_poll_s(roots: paths.Roots) -> float:
+    """The calendar timer interval from ``calendar.poll_s`` (default 300 s)."""
+    if not roots.config_file.exists():
+        return 300.0
+    try:
+        raw = documents.read_json(roots.config_file)
+    except OSError, ValueError:
+        return 300.0
+    calendar = raw.get("calendar") if isinstance(raw, dict) else None
+    value = calendar.get("poll_s", 300) if isinstance(calendar, dict) else 300
+    if isinstance(value, (int, float)) and value > 0:
+        return float(value)
+    return 300.0
+
+
 def inference_settings(roots: paths.Roots) -> Inference:
     """The inference section; a host with no config file runs no server."""
     if not roots.config_file.exists():
@@ -202,12 +227,15 @@ def install_user(
         code_changed = source.digests != old
         step, name = 2, "Render"
         progress("[2/7] Render")
+        base = base_host(roots)
         files = render(
             command,
             servers={
                 server.unit: server_command(server, settings, roots.state)
                 for server in servers
             },
+            base=base,
+            calendar_poll_s=calendar_poll_s(roots),
         )
         if settings.enabled and not servers:
             progress(
@@ -224,7 +252,7 @@ def install_user(
         for path, text in changes.writes.items():
             documents.write(path, text)
         for path in changes.removals:
-            if path.name in {server.unit for server in SERVERS}:
+            if path.suffix in (".service", ".timer"):
                 systemd.control("disable", "--now", path.name, check=False)
             path.unlink()
         step, name = 4, "Reload"
@@ -243,7 +271,7 @@ def install_user(
         )
         restarted = []
         for service in SERVICES:
-            if service == "keys":
+            if service in ("keys", "calendar"):
                 continue
             unit = f"odsod-daemon-{service}.service"
             scope = "capture" if service == "capture" else "all"
@@ -252,7 +280,9 @@ def install_user(
             ):
                 restarted.append(service)
                 action = (
-                    "restart" if service == "pipeline" or graphical else "try-restart"
+                    "restart"
+                    if service in ("pipeline", "speech") or graphical
+                    else "try-restart"
                 )
                 systemd.control(action, unit)
         for server in servers:
@@ -266,6 +296,10 @@ def install_user(
         elif restarted:
             progress(f"restarted {', '.join(restarted)}; capture kept recording")
         systemd.control("start", "odsod-daemon.target")
+        if base and "calendar" in SERVICES:
+            timer = "odsod-daemon-calendar.timer"
+            changed_timer = any(path.name == timer for path in changes.writes)
+            systemd.control("restart" if changed_timer else "start", timer)
         if graphical:
             for service in SERVICES:
                 if service in ("capture", "session", "tray"):

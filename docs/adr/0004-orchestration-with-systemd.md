@@ -29,16 +29,21 @@ Proposed
 | ------------------------------------------------------------ | ------ | ----------------------------------------------------------------------------------------- | ------------------------------ | ----------------------------------- |
 | `odsod-daemon-keys.service`                                  | system | `odsod-daemon-keys` (C)                                                                   | `multi-user.target`            | No                                  |
 | `odsod-daemon-capture.service`                               | user   | `odsodctl run capture`                                                                    | `graphical-session.target`     | `WatchdogSec=30`, on audio progress |
+| `odsod-daemon-speech.service`                                | user   | `odsodctl run speech`                                                                     | `odsod-daemon.target`          | Yes, on main loop                   |
 | `odsod-daemon-pipeline.service`                              | user   | `odsodctl run pipeline`                                                                   | `default.target`               | Yes, on main loop                   |
 | `odsod-daemon-session.service`                               | user   | `odsodctl run session` (`dictation`, `shortcuts`)                                         | `graphical-session.target`     | No                                  |
 | `odsod-daemon-tray.service`                                  | user   | `odsodctl run tray`                                                                       | `graphical-session.target`     | No                                  |
 | `odsod-daemon-resume.timer`                                  | user   | `odsodctl resume --by timer` at 00:00 local time                                          | `timers.target`                |                                     |
 | `odsod-daemon-retention.timer`                               | user   | `odsodctl retention`, hourly and at login                                                 | `timers.target`                |                                     |
+| `odsod-daemon-calendar.timer`                                | user   | `odsodctl run calendar --once` every `calendar.poll_s`, base only                         | `timers.target`                |                                     |
 | `odsod-daemon-login.service`                                 | user   | `odsodctl resume --by login`, one-shot                                                    | `graphical-session.target`     |                                     |
 | `odsod-daemon-notify@.service`                               | user   | `odsodctl notify-failed %i`, one-shot                                                     | `OnFailure=` of each user unit |                                     |
 | `odsod-daemon-notify-system@.service`                        | system | `odsodctl notify-failed %i` as the owner, one-shot                                        | `OnFailure=` of the keys unit  |                                     |
 | `odsod-daemon-whisper.service`, `odsod-daemon-llama.service` | user   | whisper-server, llama-server; inference host only ([ADR-0023](0023-inference-servers.md)) | `odsod-daemon.target`          | No                                  |
 | `odsod-daemon.target`                                        | user   | Groups pipeline and the timers                                                            | `default.target`               |                                     |
+
+ADR-0027 adds the speech unit and the calendar timer; see it for the current
+unit and service list.
 
 - All Python services use `Restart=always`, a short `RestartSec`, and a
   start limit to stop crash loops. The two inference servers use

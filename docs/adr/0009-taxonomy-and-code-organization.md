@@ -45,8 +45,9 @@ This ADR defines the code layout. ADR-0005 refers to it.
   service or is a command.
 - Subsystems and services are independent groupings. A subsystem can span
   services (control: the tray service and commands). A service can hold
-  several subsystems (pipeline: speech, transcript, signals, interactions,
-  publishing).
+  several subsystems (pipeline: transcript, signals, interactions,
+  publishing; speech: segmentation, transcription, cleanup, parakeet).
+  ADR-0027 splits the old pipeline service.
 - A service component may also expose read-only `odsodctl` subcommands from
   its own folder, such as `odsodctl transcript`, `odsodctl shortcuts` and
   `odsodctl dictation last`. They read the component's files and never run

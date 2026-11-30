@@ -2,7 +2,7 @@
 
 SUBSYSTEM: speech
 Reads: utterances/ambient, utterances/dictation, audio, speech config.
-Writes: asr/<backend>, run/health/pipeline.json.
+Writes: asr/<backend>, run/health/speech.json.
 ADR: docs/adr/0012-speech.md
 """
 

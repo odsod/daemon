@@ -218,7 +218,7 @@ async def _heartbeat() -> None:
     while True:
         # Reload on the event loop so inference faults keep their own keys.
         healthfile.HealthFile(
-            paths.roots().run / "health/pipeline.json", "pipeline"
+            paths.roots().run / "health/speech.json", "speech"
         ).rewrite()
         await clock.sleep(60)
 

@@ -76,12 +76,8 @@ def test_partial_build_requires_shipped_units(missing):
     snapshot = healthy()
     report = evaluate(snapshot, ControlConfig())
     assert report.state == "running"
-    assert all(
-        not s.expected
-        for s in report.services
-        if s.unit.removeprefix("odsod-daemon-").removesuffix(".service")
-        not in units.SERVICES
-    )
+    shipped = {units.unit(name) for name in units.SERVICES}
+    assert all(not s.expected for s in report.services if s.unit not in shipped)
     snapshot.units[missing] = None
     assert evaluate(snapshot, ControlConfig()).exit_code == 2
 
@@ -156,7 +152,8 @@ async def test_mid_hour_start_without_coverage(
     roots = paths.Roots(tmp_path / "state", tmp_path / "run", tmp_path / "config")
     source = systemd.FakeUnitStates()
     source.set(state("capture", age=capture_age))
-    source.set(state("pipeline"))
+    for name in ("speech", "pipeline", "calendar"):
+        source.set(state(name))
     tracker = BacklogTracker(roots.state)
     for channel in audio.CHANNELS:
         file = audio.hour_file(roots.state, channel, NOW)
@@ -425,13 +422,13 @@ async def test_calendar_unavailable_is_a_warning_ac18(tmp_path: Path) -> None:
         },
     )
     source = systemd.FakeUnitStates()
-    for name in ("pipeline", "session", "tray", "keys"):
+    for name in ("speech", "calendar", "pipeline", "session", "tray", "keys"):
         source.set(state(name))
     source.set(state("capture", "inactive"))
     documents.write_json(
-        roots.run / "health/pipeline.json",
+        roots.run / "health/calendar.json",
         {
-            "service": "pipeline",
+            "service": "calendar",
             "ts": OLD,
             "faults": [
                 {
@@ -473,19 +470,19 @@ def calendar_config(*names: str, role: str = "base") -> dict:
 
 
 def running_units(source: systemd.FakeUnitStates, *down: str) -> None:
-    for name in ("pipeline", "session", "tray", "keys"):
+    for name in ("speech", "calendar", "pipeline", "session", "tray", "keys"):
         source.set(state(name, "inactive" if name in down else "active"))
     source.set(state("capture", "inactive"))
 
 
-async def test_calendar_status_is_unknown_while_pipeline_is_down(
+async def test_calendar_status_is_unknown_while_the_calendar_unit_is_down(
     tmp_path: Path,
 ) -> None:
-    """ADR-0025: no calendar line claims `ok` without a running pipeline."""
+    """ADR-0025: no calendar line claims `ok` without a running calendar."""
     roots = paths.Roots(tmp_path / "state", tmp_path / "run", tmp_path / "config")
     documents.write_json(roots.config_file, calendar_config("work", "personal"))
     source = systemd.FakeUnitStates()
-    running_units(source, "pipeline")
+    running_units(source, "calendar")
 
     snapshot = await gather(roots, source, now=NOW, settings=ControlConfig())
     report = evaluate(snapshot, ControlConfig())
@@ -501,7 +498,7 @@ async def test_calendar_status_is_unknown_when_its_health_is_unreadable(
     documents.write_json(roots.config_file, calendar_config("work"))
     source = systemd.FakeUnitStates()
     running_units(source)
-    documents.write(roots.run / "health/pipeline.json", "broken")
+    documents.write(roots.run / "health/calendar.json", "broken")
 
     snapshot = await gather(roots, source, now=NOW, settings=ControlConfig())
 
@@ -537,3 +534,66 @@ async def test_a_satellite_has_no_calendar_line(tmp_path: Path) -> None:
     assert snapshot.satellite
     assert snapshot.calendar == {}
     assert report.calendar is None
+
+
+async def test_snapshot_reads_satellite_speech_faults(tmp_path: Path):
+    """ADR-0024 and ADR-0027: a satellite speech fault shows on the base."""
+    roots = paths.Roots(tmp_path / "state", tmp_path / "run", tmp_path / "config")
+    documents.write_json(
+        roots.config_file,
+        {
+            "common": {
+                "inference": {
+                    "whisper_url": "http://127.0.0.1:8178/v1/audio/transcriptions",
+                    "llama_url": "http://127.0.0.1:8179/v1/chat/completions",
+                }
+            }
+        },
+    )
+    source = systemd.FakeUnitStates()
+    source.set(state("speech"))
+    documents.write_json(
+        roots.state / "hosts/laptop/run/health/speech.json",
+        {
+            "service": "speech",
+            "ts": clock.iso(NOW),
+            "faults": [
+                {
+                    "code": "inference-unreachable",
+                    "since": clock.iso(NOW),
+                    "message": "whisper is down.",
+                    "fix": None,
+                }
+            ],
+        },
+    )
+    snapshot = await gather(roots, source, now=NOW)
+    assert [(f.code, f.message) for f in snapshot.faults] == [
+        ("inference-unreachable", "laptop: whisper is down.")
+    ]
+
+
+def test_calendar_is_a_timer():
+    assert units.unit("calendar") == "odsod-daemon-calendar.timer"
+    assert units.fix("calendar") == (
+        "systemctl --user restart odsod-daemon-calendar.timer"
+    )
+
+
+async def test_a_failed_calendar_service_is_an_error(tmp_path: Path) -> None:
+    """The timer can be active while one oneshot run failed."""
+    roots = paths.Roots(tmp_path / "state", tmp_path / "run", tmp_path / "config")
+    documents.write_json(roots.config_file, calendar_config("work"))
+    source = systemd.FakeUnitStates()
+    running_units(source)
+    source.set(
+        systemd.UnitState(
+            units.CALENDAR_SERVICE, "user", "failed", "failed", "exit-code", 0
+        )
+    )
+    snapshot = await gather(roots, source, now=NOW, settings=ControlConfig())
+    report = evaluate(snapshot, ControlConfig())
+    assert report.state == "error"
+    reason = next(r for r in report.reasons if r.service == "calendar")
+    assert reason.code == "unit-failed"
+    assert units.CALENDAR_SERVICE in (reason.fix or "")

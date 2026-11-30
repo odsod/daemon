@@ -87,7 +87,7 @@ async def test_speech_pipeline_kill_and_restart(temp_root, boundary):
         configure(temp_root, whisper, llama)
         FakeCapture(temp_root).write()
         process = subprocess.Popen(
-            ["timeout", "20", "uv", "run", "odsodctl", "run", "pipeline"],
+            ["timeout", "20", "uv", "run", "odsodctl", "run", "speech"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             start_new_session=True,
@@ -95,11 +95,11 @@ async def test_speech_pipeline_kill_and_restart(temp_root, boundary):
         deadline = clock.monotonic() + 12
         while not read(temp_root, boundary):
             assert process.poll() is None, process.communicate()[1].decode()
-            assert clock.monotonic() < deadline, f"pipeline did not reach {boundary}"
+            assert clock.monotonic() < deadline, f"speech did not reach {boundary}"
             await clock.sleep(0.005)
         os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=5)
-        drain("pipeline")
+        drain("speech")
         utterances = read(temp_root, "utterances/ambient")
         asr = read(temp_root, "asr/whisper")
         text = read(temp_root, "text")
@@ -110,7 +110,7 @@ async def test_speech_pipeline_kill_and_restart(temp_root, boundary):
         assert {r["input"] for r in asr} == {r["input"] for r in text} == ids
         assert all(r["outcome"] == "ok" and r["language"] == "sv" for r in text)
         # A second full drain proves that all three pending sets are empty.
-        drain("pipeline")
+        drain("speech")
         assert read(temp_root, "text") == text
         assert read(temp_root, "utterances/ambient") == utterances
         # Compare with uninterrupted segmentation to detect lost speech after a kill.

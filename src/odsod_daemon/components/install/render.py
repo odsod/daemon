@@ -67,6 +67,9 @@ def render(
     command: Path,
     env: Mapping[str, str] | None = None,
     servers: Mapping[str, Sequence[str]] | None = None,
+    *,
+    base: bool = True,
+    calendar_poll_s: float = 300.0,
 ) -> dict[Path, str]:
     """Render the units. ``servers`` maps a server unit to its command line."""
     if not command.is_absolute():
@@ -74,24 +77,29 @@ def render(
     env = os.environ if env is None else env
     directory = unit_directory(env)
     templates = resources.files("odsod_daemon.components.install").joinpath("units")
+    wants = [
+        f"odsod-daemon-{name}.service"
+        for name in SERVICES
+        if name in ("pipeline", "speech")
+    ]
+    wants += ["odsod-daemon-resume.timer", "odsod-daemon-retention.timer"]
+    if base and "calendar" in SERVICES:
+        wants.append("odsod-daemon-calendar.timer")
     values = {
         "odsodctl": quote(str(command)),
-        "target_wants": " ".join(
-            [
-                *[
-                    f"odsod-daemon-{name}.service"
-                    for name in SERVICES
-                    if name == "pipeline"
-                ],
-                "odsod-daemon-resume.timer",
-                "odsod-daemon-retention.timer",
-            ]
-        ),
+        "target_wants": " ".join(wants),
+        "calendar_poll_s": f"{calendar_poll_s:g}s",
     }
     names = (
         *SUPPORT,
-        *(f"odsod-daemon-{name}.service" for name in SERVICES if name != "keys"),
+        *(
+            f"odsod-daemon-{name}.service"
+            for name in SERVICES
+            if name not in ("keys", "calendar")
+        ),
     )
+    if base and "calendar" in SERVICES:
+        names += ("odsod-daemon-calendar.service", "odsod-daemon-calendar.timer")
     result = {
         directory / name: substitute(templates.joinpath(name).read_text(), values)
         for name in names

@@ -107,14 +107,14 @@ async def test_hour_down_and_catch_up(temp_root):
             raise httpx.HTTPStatusError(
                 "busy", request=response.request, response=response
             )
-        doc = json.loads((temp_root / "run/health/pipeline.json").read_text())
+        doc = json.loads((temp_root / "run/health/speech.json").read_text())
         assert doc["faults"][0]["key"] == "whisper"
         return "ok"
 
     result, attempts = await host.call(request, attempts=3, once=False)
     assert result == "ok" and attempts == 1 and calls > 100
     assert (
-        json.loads((temp_root / "run/health/pipeline.json").read_text())["faults"] == []
+        json.loads((temp_root / "run/health/speech.json").read_text())["faults"] == []
     )
 
 
@@ -443,8 +443,8 @@ async def test_a_lane_clears_a_fault_from_another_lane(temp_root):
     from odsod_daemon.components.transcription import host as module
     from odsod_daemon.lib import healthfile, paths
 
-    path = paths.roots().run / "health/pipeline.json"
-    file = healthfile.HealthFile(path, "pipeline")
+    path = paths.roots().run / "health/speech.json"
+    file = healthfile.HealthFile(path, "speech")
     file.set("inference-unreachable", "llama inference unavailable", key="llama")
     file.rewrite()
 
@@ -452,4 +452,4 @@ async def test_a_lane_clears_a_fault_from_another_lane(temp_root):
         return "done"
 
     await module.Host("llama").call(ok, attempts=1, once=True)
-    assert healthfile.HealthFile(path, "pipeline").faults == []
+    assert healthfile.HealthFile(path, "speech").faults == []

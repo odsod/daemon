@@ -2,7 +2,7 @@
 
 SUBSYSTEM: speech
 Reads: asr, glossary, prompts, speech config.
-Writes: text, run/health/pipeline.json.
+Writes: text.
 ADR: docs/adr/0012-speech.md
 """
 

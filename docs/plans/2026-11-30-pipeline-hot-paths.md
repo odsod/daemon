@@ -1,6 +1,6 @@
 # Plan: Pipeline hot paths
 
-- Status: Active
+- Status: Done 2026-11-30
 - Depends on: [transcript flush cost](2026-11-30-transcript-flush-cost.md)
 - Design: [ADR-0003](../adr/0003-filesystem-interface.md),
   [ADR-0010](../adr/0010-contracts-and-runtime.md) "Services"
@@ -91,3 +91,7 @@
   steady transcript flush is 2.5 ms, plus 6 ms once per flush when a mic
   line needs the echo index. `mise run build` passes, and a three-flush
   replay of the live state is byte-identical to the old writer.
+- 2026-11-30: interactions replay (state cut at 2026-11-29T21:30Z and
+  2026-11-30T12:00Z, interactions rebuilt from scratch): documents,
+  interactions and finished streams byte-identical to the old code (23 and
+  29 documents). Rebuild time 38 s -> 14 s.

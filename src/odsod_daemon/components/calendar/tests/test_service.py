@@ -17,7 +17,7 @@ from odsod_daemon.components.calendar.config import (
     CalendarSource,
 )
 from odsod_daemon.components.calendar.service import Calendar, Lookup
-from odsod_daemon.lib import clock, documents, paths, streams
+from odsod_daemon.lib import clock, documents, healthfile, paths, streams
 
 TESTDATA = Path(__file__).parent / "testdata"
 # 2026-12-01T00:00Z: the window holds the Teams call and the moved weekly.
@@ -52,7 +52,7 @@ def records(root: Path) -> list[dict[str, Any]]:
 
 
 def faults(root: Path) -> list[dict[str, Any]]:
-    path = root / "run" / "health" / "pipeline.json"
+    path = root / "run" / "health" / "calendar.json"
     if not path.exists():
         return []
     document = documents.read_json(path)
@@ -313,7 +313,7 @@ async def test_no_log_record_at_debug_holds_the_url(
     await redirected.start(START)
     await redirected.poll(START)
 
-    health = temp_root / "run" / "health" / "pipeline.json"
+    health = temp_root / "run" / "health" / "calendar.json"
     written = records(temp_root)
     assert len(written) == 2
     # The redirect was followed: the first feed, the 403, the 302 and the GET.
@@ -329,7 +329,7 @@ async def test_no_log_record_at_debug_holds_the_url(
 
 async def test_no_sources_idles(temp_root: Path) -> None:
     await component.run(CalendarConfig())
-    assert not (temp_root / "run" / "health" / "pipeline.json").exists()
+    assert not (temp_root / "run" / "health" / "calendar.json").exists()
     assert not (temp_root / "state" / "events" / "calendar").exists()
 
 
@@ -337,3 +337,40 @@ async def test_once_polls_once_and_returns(fake_feed: Any) -> None:
     service = found(fake_feed.url())
     await service.run(once=True)
     assert fake_feed.gets == 1
+
+
+async def test_once_runs_keep_since_and_log_once(
+    temp_root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The timer starts a new process each tick; its first start must survive."""
+    now = [START]
+    monkeypatch.setattr(clock, "wall", lambda: now[0])
+    with caplog.at_level(logging.WARNING):
+        for tick in range(25):
+            now[0] = START + tick * POLL_S
+            await make(lambda name: wallet.Secret("locked")).run(once=True)
+
+    assert (temp_root / "run/calendar-state.json").exists()
+    assert len(faults(temp_root)) == 1
+    warnings = [
+        record
+        for record in caplog.records
+        if "calendar work: locked" in record.getMessage()
+    ]
+    assert len(warnings) == 1
+
+
+async def test_a_removed_source_fault_is_cleared(temp_root: Path) -> None:
+    path = temp_root / "run/health/calendar.json"
+    health = healthfile.HealthFile(path, "calendar")
+    health.set(
+        "calendar-unavailable",
+        "calendar `old`: no fetch for 1 h: locked",
+        key="old",
+        since=clock.iso(),
+    )
+    health.rewrite()
+
+    service = Calendar(CalendarConfig(sources=[]), roots=paths.roots())
+    await service.run(once=True)
+    assert faults(temp_root) == []

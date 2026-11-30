@@ -183,11 +183,11 @@ precedence of states
 | ----------------------- | -------- | -------- |
 | `capture-stalled`       | capture  | Error    |
 | `mic-silent`            | capture  | Mark     |
-| `inference-unreachable` | pipeline | Warning  |
-| `parakeet-unavailable`  | pipeline | Warning  |
+| `inference-unreachable` | speech   | Warning  |
+| `parakeet-unavailable`  | speech   | Warning  |
 | `target-missing`        | pipeline | Warning  |
 | `no-speaking-indicator` | pipeline | Warning  |
-| `calendar-unavailable`  | pipeline | Warning  |
+| `calendar-unavailable`  | calendar | Warning  |
 | `interactions-waiting`  | pipeline | Warning  |
 | `loop-stalled`          | services | Warning  |
 | `mute-failed`           | session  | Warning  |
@@ -286,9 +286,14 @@ Mic muted as `mic-muted`.
 | Service    | Subsystems and components                                                                    |
 | ---------- | -------------------------------------------------------------------------------------------- |
 | `capture`  | capture                                                                                      |
-| `pipeline` | speech (segmentation, transcription, cleanup), signals, transcript, interactions, publishing |
+| `speech`   | speech (segmentation, transcription, cleanup, parakeet)                                      |
+| `pipeline` | signals, transcript, interactions, publishing                                               |
+| `calendar` | calendar, one pass per timer run                                                             |
 | `session`  | dictation, shortcuts                                                                         |
 | `tray`     | control (tray)                                                                               |
+
+ADR-0027 splits the pipeline service into speech and pipeline, and runs the
+calendar from a timer.
 
 - A service file builds its components and runs them in one
   `asyncio.TaskGroup`. An exception in any component ends the process with a

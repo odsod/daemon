@@ -161,7 +161,7 @@ async def test_bind_failure_warns_after_a_minute(temp_root, monkeypatch):
     monkeypatch.setattr(service.asyncio, "start_server", refuse)
     with pytest.raises(asyncio.CancelledError):
         await service.listen("100.79.24.22", 8180, model.Recognizer())
-    faults = json.loads((temp_root / "run/health/pipeline.json").read_text())["faults"]
+    faults = json.loads((temp_root / "run/health/speech.json").read_text())["faults"]
     assert [(f["code"], f["key"]) for f in faults] == [
         ("parakeet-unavailable", "listen-100.79.24.22")
     ]

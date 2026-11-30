@@ -43,14 +43,15 @@ def replay(name):
     return pair
 
 
-def drain():
-    result = subprocess.run(
-        ["timeout", "25", "uv", "run", "odsodctl", "run", "pipeline", "--once"],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+def drain(*services: str):
+    for service in services or ("speech", "pipeline"):
+        result = subprocess.run(
+            ["timeout", "25", "uv", "run", "odsodctl", "run", service, "--once"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.looptime(False)
@@ -112,8 +113,12 @@ async def test_transcript_speech_kill_recovery(temp_root, boundary):
             }[boundary]
             return bool(records(temp_root, stream))
 
+        if boundary == "transcript":
+            # The pipeline reads text: speech must have made it first.
+            await asyncio.to_thread(drain, "speech")
+        target = "pipeline" if boundary == "transcript" else "speech"
         process = subprocess.Popen(
-            ["timeout", "25", "uv", "run", "odsodctl", "run", "pipeline"],
+            ["timeout", "25", "uv", "run", "odsodctl", "run", target],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             start_new_session=True,

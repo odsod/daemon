@@ -268,7 +268,7 @@ async def test_health_heartbeat_preserves_faults(temp_root, monkeypatch):
     from odsod_daemon.components.segmentation.runner import _heartbeat
     from odsod_daemon.lib import healthfile
 
-    file = healthfile.HealthFile(temp_root / "run/health/pipeline.json", "pipeline")
+    file = healthfile.HealthFile(temp_root / "run/health/speech.json", "speech")
     file.set("inference-unreachable", "down", key="whisper")
     file.rewrite()
     slept = []

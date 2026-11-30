@@ -24,7 +24,8 @@ owner uses one CLI, `odsodctl`.
 
 ## Status
 
-- The daemon runs capture, pipeline and tray as systemd user services.
+- The daemon runs capture, speech, pipeline and tray as systemd user services.
+  The calendar polls from a timer.
 - Dictation and keys wait for the keyboard cutover, see
   [`docs/plans/`](docs/plans/README.md).
 

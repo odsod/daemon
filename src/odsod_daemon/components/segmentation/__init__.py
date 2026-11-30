@@ -2,7 +2,7 @@
 
 SUBSYSTEM: speech
 Reads: Audio buffer, speech config, run/status.json.
-Writes: utterances/ambient, coverage, run/health/pipeline.json.
+Writes: utterances/ambient, coverage, run/health/speech.json.
 ADR: docs/adr/0012-speech.md
 """
 

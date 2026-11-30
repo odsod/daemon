@@ -59,9 +59,9 @@ Accepted
 - New: `odsod-daemon-speech.service`, the same as the pipeline unit with
   `odsodctl run speech`.
 - New: `odsod-daemon-calendar.timer` and `odsod-daemon-calendar.service`
-  (Type `oneshot`), in the same way as the retention timer. The timer runs
-  every `calendar.poll_s` (default 300 s), from boot and from the last
-  run. Only on the base.
+  (Type `oneshot`), in the same way as the retention timer. The timer starts
+  1 min after startup and then every `calendar.poll_s` (default 300 s) after
+  the last run. Only on the base.
 - The target wants the speech unit and the calendar timer.
 
 ### Health
@@ -74,7 +74,9 @@ Accepted
   `speech.json`. The calendar faults go to `calendar.json`.
 - `speech` and `pipeline` void their file at start, as today. The calendar
   run does not: it reads the last state of each source from its file.
-- `odsodctl status` shows the `speech` unit and the calendar timer.
+- `odsodctl status` shows the `speech` unit and the calendar timer. A failed
+  `odsod-daemon-calendar.service` shows as an Error while the timer stays
+  active.
 
 ### Data flow
 

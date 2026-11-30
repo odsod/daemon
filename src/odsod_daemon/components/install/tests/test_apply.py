@@ -80,7 +80,7 @@ def test_hot_deploy_keeps_capture_recording(installed):
     edit(package(installed) / "components/cleanup/guard.py", "v2")
     apply(record(source="dev"))
     log = calls(installed)
-    assert "restart odsod-daemon-pipeline.service" in log
+    assert "restart odsod-daemon-speech.service" in log
     assert "restart odsod-daemon-tray.service" in log
     assert "restart odsod-daemon-capture.service" not in log
 
@@ -102,7 +102,7 @@ def test_lib_module_capture_does_not_import_keeps_capture(installed):
     edit(package(installed) / "lib/glossary.py", "v2")
     apply(record(source="dev"))
     assert "restart odsod-daemon-capture.service" not in calls(installed)
-    assert "restart odsod-daemon-pipeline.service" in calls(installed)
+    assert "restart odsod-daemon-speech.service" in calls(installed)
 
 
 def test_capture_files_follow_imports():
@@ -124,6 +124,7 @@ def test_record_without_digests_restarts_all(installed):
     (installed / "systemctl.log").unlink()
     apply(record())
     assert "restart odsod-daemon-capture.service" in calls(installed)
+    assert "restart odsod-daemon-speech.service" in calls(installed)
     assert "restart odsod-daemon-pipeline.service" in calls(installed)
 
 
@@ -267,7 +268,7 @@ def test_deploy_without_server_change_restarts_no_server(installed):
     edit(package(installed) / "components/cleanup/guard.py", "v2")
     apply(record(source="dev"))
     log = calls(installed)
-    assert "restart odsod-daemon-pipeline.service" in log
+    assert "restart odsod-daemon-speech.service" in log
     assert not any(f"restart {name}" in log for name in SERVER_UNITS)
 
 
@@ -323,3 +324,48 @@ def test_invalid_inference_section_fails_clearly(installed):
     )
     with pytest.raises(ApplyError, match="inference"):
         apply(record())
+
+
+def test_a_removed_calendar_timer_is_disabled_before_unlink(installed):
+    apply(record())
+    timer = unit_file("odsod-daemon-calendar.timer")
+    assert timer.exists()
+    documents.write_json(
+        installed / "config/config.json",
+        {
+            "common": {
+                "role": "satellite",
+                "base": "desktop",
+                "inference": {
+                    "whisper_url": "http://127.0.0.1:8178/v1/audio/transcriptions",
+                    "llama_url": "http://127.0.0.1:8179/v1/chat/completions",
+                },
+            }
+        },
+    )
+    (installed / "systemctl.log").unlink()
+    apply(record("b"))
+    log = calls(installed)
+    assert "disable --now odsod-daemon-calendar.timer" in log
+    assert not timer.exists()
+    assert not unit_file("odsod-daemon-calendar.service").exists()
+
+
+def test_a_changed_calendar_interval_restarts_the_timer(installed):
+    apply(record())
+    documents.write_json(
+        installed / "config/config.json",
+        {
+            "common": {
+                "inference": {
+                    "whisper_url": "http://127.0.0.1:8178/v1/audio/transcriptions",
+                    "llama_url": "http://127.0.0.1:8179/v1/chat/completions",
+                }
+            },
+            "calendar": {"poll_s": 60},
+        },
+    )
+    (installed / "systemctl.log").unlink()
+    apply(record("b"))
+    assert "restart odsod-daemon-calendar.timer" in calls(installed)
+    assert "OnUnitActiveSec=60s" in unit_file("odsod-daemon-calendar.timer").read_text()

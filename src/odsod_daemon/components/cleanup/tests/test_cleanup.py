@@ -201,7 +201,7 @@ async def test_dictation_timeout_and_keyed_fault(temp_root, monkeypatch):
 
     monkeypatch.setattr(inference.LlamaClient, "complete", success)
     await cleanup(asr(), Speech(), Host("llama"), once=True)
-    faults = json.loads((temp_root / "run/health/pipeline.json").read_text())["faults"]
+    faults = json.loads((temp_root / "run/health/speech.json").read_text())["faults"]
     assert [fault["key"] for fault in faults] == ["whisper"]
 
 

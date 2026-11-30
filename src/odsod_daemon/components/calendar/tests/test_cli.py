@@ -49,7 +49,7 @@ def test_a_found_source_reports_the_fetch_and_the_count(
     assert fake_feed.gets == 1
     # It writes nothing: no stream and no health file.
     assert not (temp_root / "state" / "events" / "calendar").exists()
-    assert not (temp_root / "run" / "health" / "pipeline.json").exists()
+    assert not (temp_root / "run" / "health" / "calendar.json").exists()
 
 
 def test_the_json_report(
