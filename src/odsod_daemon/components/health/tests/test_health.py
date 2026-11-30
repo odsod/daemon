@@ -597,3 +597,73 @@ async def test_a_failed_calendar_service_is_an_error(tmp_path: Path) -> None:
     reason = next(r for r in report.reasons if r.service == "calendar")
     assert reason.code == "unit-failed"
     assert units.CALENDAR_SERVICE in (reason.fix or "")
+
+
+@pytest.mark.parametrize(
+    "code,severity",
+    [
+        ("recorder-mount", "error"),
+        ("recorder-file", "warning"),
+        ("recorder-clock", "warning"),
+        ("recorder-disk", "error"),
+    ],
+)
+async def test_recorder_faults_have_a_severity(tmp_path: Path, code, severity):
+    """ADR-0026: the recorder faults are read, not shown as health-unreadable."""
+    roots = paths.Roots(tmp_path / "state", tmp_path / "run", tmp_path / "config")
+    source = systemd.FakeUnitStates()
+    source.set(state("pipeline"))
+    documents.write_json(
+        roots.run / "health/pipeline.json",
+        {
+            "service": "pipeline",
+            "ts": clock.iso(NOW),
+            "faults": [
+                {
+                    "code": code,
+                    "since": clock.iso(NOW),
+                    "message": "Recorder: a fault.",
+                    "fix": None,
+                }
+            ],
+        },
+    )
+    snapshot = await gather(
+        roots,
+        source,
+        now=NOW,
+        tracker=BacklogTracker(roots.state),
+        settings=ControlConfig(),
+    )
+    assert [(fault.code, fault.severity) for fault in snapshot.faults] == [
+        (code, severity)
+    ]
+    report = evaluate(snapshot, ControlConfig())
+    reason = next(r for r in report.reasons if r.code == code)
+    assert (reason.severity, reason.service) == (severity, "pipeline")
+
+
+async def test_snapshot_reads_each_recorders_last_import(tmp_path: Path) -> None:
+    """ADR-0026: status names each recorder root by its last imported record."""
+    roots = paths.Roots(tmp_path / "state", tmp_path / "run", tmp_path / "config")
+    directory = roots.state / "hosts/voicetracer/events/recorder"
+    for kind, when in (
+        ("imported", NOW - timedelta(minutes=5)),
+        ("imported", NOW),
+        ("skipped", NOW),
+    ):
+        streams.append(
+            streams.day_path(directory, NOW.date()),
+            {"ts": clock.iso(when), "kind": kind},
+        )
+    (roots.state / "hosts/laptop").mkdir(parents=True)
+    snapshot = await gather(
+        roots,
+        systemd.FakeUnitStates(),
+        now=NOW,
+        tracker=BacklogTracker(roots.state),
+        settings=ControlConfig(),
+    )
+    assert snapshot.recorders == {"voicetracer": clock.iso(NOW)}
+    report = evaluate(snapshot, ControlConfig())
+    assert report.recorders == snapshot.recorders

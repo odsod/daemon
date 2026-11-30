@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import pwd
 from pathlib import Path
@@ -195,3 +196,66 @@ def test_give_back_chowns_only_root_files_in_the_owners_venv(
     assert {(u, g) for _, u, g in chowned} == {(me, 1234)}
     chowned.clear()
     assert system.give_back(venv, me + 1, 1234) == 0 and not chowned
+
+
+def recorder_config(root: Path, serials: list[str]) -> None:
+    (root / "config").mkdir(parents=True, exist_ok=True)
+    devices = [
+        {"name": f"recorder{index}", "serial": serial, "profile": "philips-dvt"}
+        for index, serial in enumerate(serials)
+    ]
+    (root / "config/config.json").write_text(
+        json.dumps({"recorder": {"devices": devices}})
+    )
+
+
+def test_the_polkit_rule_lists_only_the_set_up_serials(
+    tmp_path: Path, fake_tools: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prefix = root(tmp_path)
+    daemon = tmp_path / "daemon"
+    recorder_config(daemon, ["CA4512482ADF0FEEEE", "SECOND-SERIAL"])
+    monkeypatch.setenv("ODSOD_DAEMON_ROOT", str(daemon))
+
+    install(prefix)
+
+    rule = (prefix / install_system.POLKIT_PATH).read_text(encoding="utf-8")
+    entry = pwd.getpwuid(os.getuid())
+    assert "polkit.addRule(function(action, subject)" in rule
+    assert "org.freedesktop.udisks2.filesystem-mount-other-seat" in rule
+    assert "org.freedesktop.udisks2.filesystem-unmount-others" in rule
+    assert "org.freedesktop.udisks2.power-off-drive-other-seat" in rule
+    assert f"subject.user !== {json.dumps(entry.pw_name)}" in rule
+    assert 'var serials = ["CA4512482ADF0FEEEE", "SECOND-SERIAL"];' in rule
+    assert 'serials.indexOf(action.lookup("drive.serial")) >= 0' in rule
+    assert "return polkit.Result.YES;" in rule
+    assert (prefix / install_system.POLKIT_PATH).stat().st_mode & 0o777 == 0o644
+
+
+def test_no_recorders_writes_no_rule_and_removes_an_old_one(
+    tmp_path: Path, fake_tools: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prefix = root(tmp_path)
+    old = prefix / install_system.POLKIT_PATH
+    old.parent.mkdir(parents=True)
+    old.write_text("// old rule\n", encoding="utf-8")
+    daemon = tmp_path / "daemon"
+    recorder_config(daemon, [])
+    monkeypatch.setenv("ODSOD_DAEMON_ROOT", str(daemon))
+
+    install(prefix)
+
+    assert not old.exists()
+
+
+def test_a_missing_recorder_config_writes_no_rule(
+    tmp_path: Path, fake_tools: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prefix = root(tmp_path)
+    daemon = tmp_path / "daemon"
+    (daemon / "config").mkdir(parents=True)
+    monkeypatch.setenv("ODSOD_DAEMON_ROOT", str(daemon))
+
+    install(prefix)
+
+    assert not (prefix / install_system.POLKIT_PATH).exists()

@@ -6,6 +6,7 @@ ADR-0006 "`odsodctl install --system` (root)". The owner comes from
 
 from __future__ import annotations
 
+import json
 import os
 import pwd
 import shutil
@@ -18,6 +19,8 @@ from importlib import resources
 from pathlib import Path
 
 from odsod_daemon.components.keys.contract import C_SOURCE_DIR, SYSTEM_UNIT
+from odsod_daemon.components.recorder.contract import RecorderConfig
+from odsod_daemon.lib import config, paths
 
 BINARY_NAME = "odsod-daemon-keys"
 BINARY_PATH = Path("usr/local/bin") / BINARY_NAME
@@ -27,6 +30,8 @@ DROPIN_PATH = UNIT_DIR / f"{SYSTEM_UNIT}.d" / "notify.conf"
 NOTIFY_UNIT = "odsod-daemon-notify-system@.service"
 NOTIFY_PATH = UNIT_DIR / NOTIFY_UNIT
 DROPIN_TEMPLATE = "odsod-daemon-keys-notify.conf"
+POLKIT_TEMPLATE = "50-odsod-daemon-recorder.rules"
+POLKIT_PATH = Path("etc/polkit-1/rules.d") / POLKIT_TEMPLATE
 GCC_TIMEOUT_S = 120
 SYSTEMCTL_TIMEOUT_S = 120
 
@@ -55,6 +60,7 @@ def install_system(
     if not command.is_absolute():
         raise SystemError(f"odsodctl path is not absolute: {command}")
 
+    serials = _recorder_serials(env, uid)
     rendered = {
         UNIT_PATH: _render(_keys_template(), uid=uid, gid=gid),
         DROPIN_PATH: _render(_template(DROPIN_TEMPLATE)),
@@ -62,6 +68,12 @@ def install_system(
             _template(NOTIFY_UNIT), owner=owner, uid=uid, odsodctl=command
         ),
     }
+    if serials:
+        rendered[POLKIT_PATH] = _render(
+            _template(POLKIT_TEMPLATE),
+            owner=json.dumps(owner),
+            serials=json.dumps(serials),
+        )
 
     with tempfile.TemporaryDirectory(prefix="odsod-daemon-keys-") as work:
         binary = _build(Path(work))
@@ -70,6 +82,8 @@ def install_system(
     unit_changed = False
     for path, text in rendered.items():
         unit_changed |= _install_file(prefix / path, text.encode(), 0o644)
+    if not serials:
+        _remove_file(prefix / POLKIT_PATH)
 
     changed = binary_changed or unit_changed
     if changed:
@@ -114,6 +128,20 @@ def _file_uid(path: str) -> int:
 
 def _lchown(path: str, uid: int, gid: int) -> None:
     os.lchown(path, uid, gid)
+
+
+def _recorder_serials(env: Mapping[str, str], uid: int) -> list[str]:
+    """The set-up serials in the owner's recorder config, or none."""
+    local = {key: value for key, value in env.items() if key != "XDG_CONFIG_HOME"}
+    local["HOME"] = pwd.getpwuid(uid).pw_dir
+    roots = paths.local_roots(local)
+    if not roots.config_file.exists():
+        return []
+    try:
+        section = config.section("recorder", RecorderConfig, roots=roots)
+    except config.ConfigError, ValueError:
+        return []
+    return [device.serial for device in section.devices if device.serial]
 
 
 def _owner(env: Mapping[str, str]) -> tuple[int, int, str]:
@@ -177,6 +205,14 @@ def _install_file(path: Path, data: bytes, mode: int) -> bool:
     temporary.write_bytes(data)
     temporary.chmod(mode)
     temporary.replace(path)
+    return True
+
+
+def _remove_file(path: Path) -> bool:
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return False
     return True
 
 

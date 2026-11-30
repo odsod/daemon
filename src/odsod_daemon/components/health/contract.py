@@ -75,6 +75,8 @@ class StatusReport(BaseModel):
     last_sync: str | None = None
     # Each configured calendar source and its state; None without sources.
     calendar: dict[str, str] | None = None
+    # Each recorder host root and its last imported ts; None without recorders.
+    recorders: dict[str, str | None] | None = None
     dev: bool = False
     commit: str | None = None
     workspace: str | None = None

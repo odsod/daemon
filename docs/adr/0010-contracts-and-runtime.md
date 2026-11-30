@@ -194,6 +194,10 @@ precedence of states
 | `stale-mutes-cleared`   | session  | Warning  |
 | `keys-socket-missing`   | session  | Error    |
 | `mic-muted`             | capture  | Mark     |
+| `recorder-clock`        | pipeline | Warning  |
+| `recorder-disk`         | pipeline | Error    |
+| `recorder-file`         | pipeline | Warning  |
+| `recorder-mount`        | pipeline | Error    |
 
 control adds the states that no service can report itself: a unit that
 failed or hit its start limit, the keys unit included (Error); stale audio

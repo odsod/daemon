@@ -119,3 +119,9 @@
   and `events/recorder` is keyed by the record's `ts`. `audio.channels`
   reads `events/recorder`, which `place` creates. Tests cover each
   finding and two concurrent places on one host root.
+- 2026-11-30: R4 done. `install --system` writes the recorder polkit rule
+  for the set-up serials and removes it with no devices. The four recorder
+  fault codes have severities and show in status instead of
+  health-unreadable. `odsodctl status` lists each recorder root's last
+  imported ts in text and JSON. ADR-0010 and the two PRDs name the rule,
+  the faults and the status line.
