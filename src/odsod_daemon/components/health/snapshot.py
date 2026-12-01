@@ -51,6 +51,8 @@ class Snapshot:
     graphical: bool = True
     # This host runs the inference servers (config section inference).
     inference: bool = False
+    # This host has the keys system unit (`install --system`).
+    keys: bool = False
     units: dict[str, systemd.UnitState | None] = field(default_factory=dict)
     faults: list[Reason] = field(default_factory=list)
     newest_audio: dict[str, str | None] = field(default_factory=dict)
@@ -108,15 +110,14 @@ async def gather(
     paused = optional(roots.run / "paused")
     if paused is not None:
         result.paused_since = paused["since"]
+    keys = await source.get(units.unit("keys"), scope="system")
+    result.keys = keys is not None and keys.load_state != "not-found"
     for service in units.NAMES:
-        shipped = units.shipped(service, inference=inference)
-        state = (
-            await source.get(
-                units.unit(service), scope="system" if service == "keys" else "user"
-            )
-            if shipped
-            else None
-        )
+        shipped = units.shipped(service, inference=inference, keys=result.keys)
+        if service == "keys":
+            state = keys if shipped else None
+        else:
+            state = await source.get(units.unit(service)) if shipped else None
         result.units[service] = state
         if service == "calendar":
             # The timer can be active while the oneshot service failed.

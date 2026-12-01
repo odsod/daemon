@@ -22,8 +22,13 @@ def unit(service: str) -> str:
     return f"odsod-daemon-{service}.{kind}"
 
 
-def shipped(service: str, *, inference: bool) -> bool:
-    """Installed on this host: a server only where inference is enabled."""
+def shipped(service: str, *, inference: bool, keys: bool = False) -> bool:
+    """Installed on this host: a server only where inference is enabled.
+
+    keys comes from `install --system`, so the caller says if its unit exists.
+    """
+    if service == "keys":
+        return keys
     return inference if service in SERVERS else service in SERVICES
 
 
@@ -34,8 +39,9 @@ def expected(
     paused: bool,
     inference: bool = False,
     satellite: bool = False,
+    keys: bool = False,
 ) -> bool:
-    if not shipped(service, inference=inference):
+    if not shipped(service, inference=inference, keys=keys):
         return False
     if service == "calendar":
         return not satellite

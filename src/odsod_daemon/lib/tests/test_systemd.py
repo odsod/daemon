@@ -30,6 +30,7 @@ class FakeProperties:
 UNIT_VALUES = {
     (UNIT, "ActiveState"): "failed",
     (UNIT, "SubState"): "failed",
+    (UNIT, "LoadState"): "loaded",
     (UNIT, "StateChangeTimestamp"): 42,
 }
 
