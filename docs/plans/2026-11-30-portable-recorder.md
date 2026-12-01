@@ -1,6 +1,6 @@
 # Plan: Portable recorder
 
-- Status: Active
+- Status: Done
 - Depends on: [speech service](2026-11-30-speech-service.md)
 - Design: [ADR-0026](../adr/0026-portable-recorder.md),
   [ADR-0024](../adr/0024-base-and-satellites.md),
@@ -153,3 +153,10 @@
   length. The recorder is now `odsod-voicetracer`; the two recordings were
   placed again at the right starts and the old root and vault inbox files
   replaced.
+- 2026-12-01: R5 laptop. Merged main on both hosts. A 23 s recording
+  with a pause went from the laptop over SSH to the base 2 s after
+  plug-in (AC-1, AC-2), marked `paused`; the owner saw "Safe to unplug"
+  (AC-9). The recorder came back on USB once by itself after the
+  power-off and got a second mount and eject; a device back within 60 s
+  of an eject is now ignored. USB links on both hosts were flaky on the
+  first plug-ins (cable or socket).

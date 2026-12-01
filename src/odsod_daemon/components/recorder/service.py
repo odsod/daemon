@@ -45,6 +45,8 @@ CLOCK_FIX = "Set the recorder's clock."
 CHUNK = 1 << 20
 TEMP = "tmp/recorder"
 RECONNECT_S = 5.0
+# Some recorders come back on USB after a power-off: ignore them that long.
+REAPPEAR_S = 60.0
 MAX_RECONNECT_S = 60.0
 
 Notify = Callable[[str], Awaitable[None]]
@@ -97,6 +99,7 @@ async def run(
     owned = udisks is None
     bus = DBusUdisks() if udisks is None else udisks
     handled: set[str] = set()
+    ejected: dict[str, float] = {}
     backoff = RECONNECT_S
 
     async def recover(error: Exception) -> None:
@@ -126,9 +129,14 @@ async def run(
                 if device is None:
                     continue
                 handled.add(candidate.block)
-                await _device(
+                since = clock.monotonic() - ejected.get(candidate.serial, -REAPPEAR_S)
+                if since < REAPPEAR_S:
+                    log.info("recorder %s back after eject: ignored", device.name)
+                    continue
+                if await _device(
                     bus, device, candidate, common, roots, health, notify, zone
-                )
+                ):
+                    ejected[candidate.serial] = clock.monotonic()
             if once:
                 return
             try:
@@ -150,7 +158,8 @@ async def _device(
     health: healthfile.HealthFile,
     notify: Notify,
     zone: ZoneInfo,
-) -> None:
+) -> bool:
+    """Run one plug-in; true when the device was ejected after a full run."""
     try:
         mount = await bus.mount(candidate)
     except (OSError, UdisksError) as error:
@@ -162,7 +171,7 @@ async def _device(
             fix=MOUNT_FIX,
         )
         health.rewrite()
-        return
+        return False
     health.clear(MOUNT, key=device.name)
     health.clear(DISK)
     _clear_warnings(health, device.name)
@@ -253,6 +262,7 @@ async def _device(
         ejected = await _eject(bus, candidate)
         health.rewrite()
     await notify(_message(placed, kept, unreachable, ejected, unplugged))
+    return ejected and not unplugged
 
 
 def _sending(count: int, seconds: float) -> str:

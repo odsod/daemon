@@ -249,6 +249,10 @@ In the recorder's host root on the base, by `place`:
   device; the next plug-in places it again.
 - A device is handled once per plug-in: a failed eject or mount does
   not start a new run until the device goes away and comes back.
+- Some recorders come back on USB by themselves after the power-off. A
+  device that comes back within 60 s of an eject after a full run is
+  ignored until its next plug-in. An unplug during a run sets no such
+  wait, so the owner can plug in again at once.
 - One run at a time per host.
 
 #### Channels of a host root
