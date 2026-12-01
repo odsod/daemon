@@ -517,3 +517,42 @@ def test_the_notifications_count_recordings_in_the_plural() -> None:
         service._message(2, 1, False, True, False)
         == "Recorder: sent 2 recordings. 1 kept on the recorder. Safe to unplug."
     )
+
+
+async def test_a_reconnect_right_after_an_eject_is_ignored(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configure(root)
+    mount = tmp_path / "mount"
+    mount.mkdir()
+    now = [1000.0]
+    monkeypatch.setattr(clock, "monotonic", lambda: now[0])
+
+    class Stop(Exception):
+        pass
+
+    class Replugs(FakeUdisks):
+        """Gone, back 10 s after the eject, gone, then back 70 s after it."""
+
+        def __init__(self, mount: Path) -> None:
+            super().__init__(mount)
+            self.plugged = list(self.current)
+            self.steps = [
+                ([], 5.0),
+                (self.plugged, 10.0),
+                ([], 20.0),
+                (self.plugged, 70.0),
+            ]
+
+        async def changed(self) -> None:
+            if not self.steps:
+                raise Stop
+            self.current, after = self.steps.pop(0)
+            now[0] = 1000.0 + after
+
+    fake = Replugs(mount)
+    with pytest.raises(Stop):
+        await service.run(settings(), once=False, udisks=fake, notify=noop)
+
+    assert len(fake.mounts) == 2
+    assert len(fake.offs) == 2
