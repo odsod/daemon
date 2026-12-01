@@ -304,7 +304,7 @@ In the recorder's host root on the base, by `place`:
 ```json
 "recorder": {
   "devices": [
-    { "name": "voicetracer", "serial": "CA4512482ADF0FEEEE", "profile": "philips-dvt" }
+    { "name": "odsod-voicetracer", "serial": "CA4512482ADF0FEEEE", "profile": "philips-dvt" }
   ]
 }
 ```

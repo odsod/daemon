@@ -649,7 +649,7 @@ async def test_snapshot_reads_each_recorders_import_and_waiting_audio(
 ) -> None:
     """ADR-0026: status names each recorder root's import and waiting audio."""
     roots = paths.Roots(tmp_path / "state", tmp_path / "run", tmp_path / "config")
-    host = roots.state / "hosts/voicetracer"
+    host = roots.state / "hosts/odsod-voicetracer"
     directory = host / "events/recorder"
     for kind, when in (
         ("imported", NOW - timedelta(minutes=5)),
@@ -686,7 +686,9 @@ async def test_snapshot_reads_each_recorders_import_and_waiting_audio(
         settings=ControlConfig(),
     )
     assert snapshot.recorders == {
-        "voicetracer": RecorderState(last_import=clock.iso(NOW), waiting=1, seconds=60)
+        "odsod-voicetracer": RecorderState(
+            last_import=clock.iso(NOW), waiting=1, seconds=60
+        )
     }
     report = evaluate(snapshot, ControlConfig())
     assert report.recorders == snapshot.recorders

@@ -10,7 +10,7 @@ from typing import Any
 from odsod_daemon.components.recorder.contract import Recording
 from odsod_daemon.lib import audio, streams
 
-NAME = "voicetracer"
+NAME = "odsod-voicetracer"
 NOW = datetime(2026, 11, 30, 22, 0, tzinfo=UTC)
 PATTERN = bytes((index * 7) & 0xFF for index in range(256))
 

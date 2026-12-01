@@ -34,7 +34,7 @@ from odsod_daemon.components.transcript.contract import parse_file
 from odsod_daemon.components.transcript.writer import run as transcript_run
 from odsod_daemon.lib import audio, clock, inference, paths, streams
 
-NAME = "voicetracer"
+NAME = "odsod-voicetracer"
 NOW = datetime(2026, 11, 30, 22, 0, tzinfo=UTC)
 DAY = NOW.date() - timedelta(days=1)
 
