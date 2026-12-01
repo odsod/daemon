@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from odsod_daemon.components.recorder import service
+from odsod_daemon.components.recorder import profiles, service
 from odsod_daemon.components.recorder.config import Device, RecorderConfig
 from odsod_daemon.components.recorder.contract import PlaceResult, Recording
 from odsod_daemon.components.recorder.tests.helpers import NAME, NOW
@@ -23,6 +23,12 @@ from odsod_daemon.lib import clock, paths, streams
 
 SERIAL = "CA4512482ADF0FEEEE"
 BIN = Path(__file__).parents[5] / "tests/bin"
+
+
+@pytest.fixture(autouse=True)
+def no_birth_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These fixtures set the modified time; the real birth time is now."""
+    monkeypatch.setattr(profiles, "birth_time", lambda path: None)
 
 
 class FakeUdisks:

@@ -6,18 +6,82 @@ zone: the UTC fields are the recorder's wall time (ADR-0026 "Profiles").
 
 from __future__ import annotations
 
+import ctypes
 import os
 import subprocess
 import wave
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from odsod_daemon.components.recorder.contract import Recording
 
 PAUSE_S = 5.0
 FFPROBE_TIMEOUT_S = 30.0
+AT_FDCWD = -100
+STATX_BTIME = 0x800
+
+
+class _Timestamp(ctypes.Structure):
+    _fields_ = [
+        ("tv_sec", ctypes.c_int64),
+        ("tv_nsec", ctypes.c_uint32),
+        ("reserved", ctypes.c_int32),
+    ]
+
+
+class _Statx(ctypes.Structure):
+    """The prefix of ``struct statx`` that holds ``stx_btime``.
+
+    The kernel wants a 256-byte buffer; the unnamed spare tail keeps the
+    size and the offsets through ``stx_mnt_id`` right.
+    """
+
+    _fields_ = [
+        ("stx_mask", ctypes.c_uint32),
+        ("stx_blksize", ctypes.c_uint32),
+        ("stx_attributes", ctypes.c_uint64),
+        ("stx_nlink", ctypes.c_uint32),
+        ("stx_uid", ctypes.c_uint32),
+        ("stx_gid", ctypes.c_uint32),
+        ("stx_mode", ctypes.c_uint16),
+        ("spare0", ctypes.c_uint16 * 1),
+        ("stx_ino", ctypes.c_uint64),
+        ("stx_size", ctypes.c_uint64),
+        ("stx_blocks", ctypes.c_uint64),
+        ("stx_attributes_mask", ctypes.c_uint64),
+        ("stx_atime", _Timestamp),
+        ("stx_btime", _Timestamp),
+        ("stx_ctime", _Timestamp),
+        ("stx_mtime", _Timestamp),
+        ("stx_rdev_major", ctypes.c_uint32),
+        ("stx_rdev_minor", ctypes.c_uint32),
+        ("stx_dev_major", ctypes.c_uint32),
+        ("stx_dev_minor", ctypes.c_uint32),
+        ("stx_mnt_id", ctypes.c_uint64),
+        ("spare", ctypes.c_uint8 * 104),
+    ]
+
+
+def _statx_function() -> Any:
+    try:
+        function = cast(Any, ctypes.CDLL(None, use_errno=True).statx)
+    except AttributeError, OSError:
+        return None
+    function.argtypes = [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_uint,
+        ctypes.POINTER(_Statx),
+    ]
+    function.restype = ctypes.c_int
+    return function
+
+
+_STATX = _statx_function()
 
 
 class ProfileError(ValueError):
@@ -36,25 +100,35 @@ def to_utc(epoch: float, zone: ZoneInfo) -> datetime:
     return datetime.fromtimestamp(epoch, UTC).replace(tzinfo=zone).astimezone(UTC)
 
 
-def start_epoch(
-    birth: float | None, ctime: float, mtime: float, length: float
-) -> float:
-    """The recording start from the file times.
+def birth_time(path: Path) -> float | None:
+    """The file's creation time from ``statx``, or None when it has none.
 
-    vfat keeps the creation time in ``ctime``, and its value is never after
-    ``mtime``. A later ``ctime`` is a metadata change; then the modified time
-    minus the length is the best estimate.
+    Linux 3.14 has no ``st_birthtime``; on vfat ``st_ctime`` is the change
+    time, not the FAT creation time, so only ``STATX_BTIME`` is right.
     """
+    if _STATX is None:
+        return None
+    info = _Statx()
+    if _STATX(AT_FDCWD, os.fsencode(path), 0, STATX_BTIME, ctypes.byref(info)) != 0:
+        return None
+    if not info.stx_mask & STATX_BTIME:
+        return None
+    born = info.stx_btime.tv_sec + info.stx_btime.tv_nsec / 1_000_000_000
+    return born if born > 0 else None
+
+
+def start_epoch(birth: float | None, mtime: float, length: float) -> float:
+    """The recording start: the birth time, else modified minus the length."""
     if birth is not None and birth > 0:
         return birth
-    if 0 < ctime <= mtime:
-        return ctime
     return mtime - length
 
 
-def is_paused(birth: float | None, ctime: float, mtime: float, length: float) -> bool:
-    start = start_epoch(birth, ctime, mtime, length)
-    return mtime - (start + length) > PAUSE_S
+def is_paused(birth: float | None, mtime: float, length: float) -> bool:
+    """Only a known birth time can show a pause before the audio starts."""
+    if birth is None or birth <= 0:
+        return False
+    return mtime - (birth + length) > PAUSE_S
 
 
 def length_s(path: Path) -> float:
@@ -117,8 +191,8 @@ class Profile:
     ) -> Recording:
         stat = path.stat()
         length = length_s(path)
-        birth = getattr(stat, "st_birthtime", None)
-        start = start_epoch(birth, stat.st_ctime, stat.st_mtime, length)
+        birth = birth_time(path)
+        start = start_epoch(birth, stat.st_mtime, length)
         return Recording(
             file=str(path.relative_to(mount)),
             size=stat.st_size,
@@ -128,7 +202,7 @@ class Profile:
             length_s=length,
             pcm_bytes=0,
             format=path.suffix.lower().lstrip("."),
-            paused=is_paused(birth, stat.st_ctime, stat.st_mtime, length),
+            paused=is_paused(birth, stat.st_mtime, length),
             from_host=from_host,
         )
 

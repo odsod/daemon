@@ -12,6 +12,7 @@ import pytest
 
 from odsod_daemon.components.recorder import profiles
 from odsod_daemon.components.recorder.tests.helpers import NAME, NOW
+from odsod_daemon.lib import clock
 
 STOCKHOLM = ZoneInfo("Europe/Stockholm")
 BIRTH = datetime(2026, 11, 30, 18, 43, 54, tzinfo=UTC).timestamp()
@@ -31,23 +32,39 @@ def test_birth_time_is_wall_time_in_the_local_zone(zone, expected):
 
 
 @pytest.mark.parametrize(
-    "birth,ctime,mtime,length,expected",
+    "birth,mtime,length,expected",
     [
-        (BIRTH, BIRTH + 1, BIRTH + 2, 1, BIRTH),
-        (None, BIRTH, BIRTH + 60, 60, BIRTH),
-        (None, BIRTH + 100, BIRTH + 60, 60, BIRTH),
-        (0, BIRTH + 100, BIRTH + 60, 60, BIRTH),
+        (BIRTH, BIRTH + 1, 1, BIRTH),
+        (None, BIRTH + 60, 60, BIRTH),
+        (0, BIRTH + 60, 60, BIRTH),
     ],
 )
-def test_start_uses_birth_then_ctime_then_mtime(birth, ctime, mtime, length, expected):
-    assert profiles.start_epoch(birth, ctime, mtime, length) == expected
+def test_start_uses_birth_else_modified_minus_length(birth, mtime, length, expected):
+    assert profiles.start_epoch(birth, mtime, length) == expected
 
 
 @pytest.mark.parametrize(
-    "mtime,expected", [(BIRTH + 65, False), (BIRTH + 65.1, True), (BIRTH + 120, True)]
+    "birth,mtime,length,expected",
+    [
+        (BIRTH, BIRTH + 65, 60, False),
+        (BIRTH, BIRTH + 65.1, 60, True),
+        (BIRTH, BIRTH + 120, 60, True),
+        (None, BIRTH + 1000, 60, False),
+        (0, BIRTH + 1000, 60, False),
+    ],
 )
-def test_paused_is_more_than_five_seconds_after_the_start_and_length(mtime, expected):
-    assert profiles.is_paused(BIRTH, BIRTH + 1, mtime, 60) is expected
+def test_paused_needs_a_known_birth_time(birth, mtime, length, expected):
+    assert profiles.is_paused(birth, mtime, length) is expected
+
+
+def test_birth_time_of_a_new_file(tmp_path: Path) -> None:
+    path = tmp_path / "new"
+    path.write_bytes(b"")
+    born = profiles.birth_time(path)
+    if born is None:
+        pytest.skip("the test filesystem reports no birth time")
+    assert abs(born - clock.wall()) < 5
+    assert profiles.birth_time(tmp_path / "missing") is None
 
 
 def make_wav(path: Path, seconds: float = 2) -> None:
@@ -70,6 +87,7 @@ def test_profile_reads_the_wav_length_and_the_mtime_fallback(
     start = NOW - timedelta(hours=1)
     modified = start + timedelta(seconds=2)
     os.utime(path, (modified.timestamp(), modified.timestamp()))
+    monkeypatch.setattr(profiles, "birth_time", lambda value: None)
 
     profile = profiles.PROFILES["philips-dvt"]
     [found] = profile.paths(mount)
@@ -104,3 +122,22 @@ def test_ffprobe_timeout_is_a_profile_error(
     monkeypatch.setattr(profiles.subprocess, "run", slow)
     with pytest.raises(profiles.ProfileError):
         profiles.length_s(mp3)
+
+
+def test_profile_uses_the_birth_time_not_the_change_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TZ", "UTC")
+    mount = tmp_path / "mount"
+    path = mount / "RECORD/Personal/REC001.WAV"
+    make_wav(path, 2)
+    birth = NOW - timedelta(hours=3)
+    modified = birth + timedelta(seconds=2)
+    os.utime(path, (modified.timestamp(), modified.timestamp()))
+    monkeypatch.setattr(profiles, "birth_time", lambda value: birth.timestamp())
+
+    recording = profiles.PHILIPS.recording(mount, path, NAME, profiles.local_zone())
+
+    assert recording.start == birth
+    assert recording.created == birth
+    assert recording.paused is False
