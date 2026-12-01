@@ -209,12 +209,13 @@ In the recorder's host root on the base, by `place`:
 - A profile holds what one recorder model does: the files glob
   (`RECORD/*/REC*.{WAV,MP3}`), the formats, and how to read the start
   time. Profiles are in code, with tests. Config names one per device.
-- Profile `philips-dvt`: start = the UTC fields of the file's birth time,
-  read as wall time in the host's zone (the recorder's clock has no
-  zone). Length from the WAV header (frames / rate), or `ffprobe` for
-  MP3. `paused` when `modified - (start + length) > 5 s`: the audio after
-  the pause is placed early by that gap. This is a known limit, not a
-  fault.
+- Profile `philips-dvt`: start = the UTC fields of the file's `statx`
+  birth time (the vfat creation time), read as wall time in the host's
+  zone (the recorder's clock has no zone). With no birth time, start =
+  modified - length and `paused` is false. Length from the WAV header
+  (frames / rate), or `ffprobe` for MP3. `paused` when
+  `modified - (start + length) > 5 s`: the audio after the pause is
+  placed early by that gap. This is a known limit, not a fault.
 
 #### Run, on the host with the recorder
 

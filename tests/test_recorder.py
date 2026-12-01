@@ -22,7 +22,7 @@ import pytest
 from odsod_daemon.components.interactions import boundaries
 from odsod_daemon.components.interactions.config import InteractionsConfig
 from odsod_daemon.components.interactions.service import run as interactions_run
-from odsod_daemon.components.recorder import service
+from odsod_daemon.components.recorder import profiles, service
 from odsod_daemon.components.recorder.config import Device, RecorderConfig
 from odsod_daemon.components.recorder.contract import Recording
 from odsod_daemon.components.recorder.place import place
@@ -371,6 +371,8 @@ async def test_end_to_end_from_plug_in_to_transcript(
 ) -> None:
     """A plug-in gives a transcript line at the recording's time (AC-5, AC-10)."""
     monkeypatch.setenv("TZ", "UTC")
+    # The fixture's real birth time is now; the modified time is the start.
+    monkeypatch.setattr(profiles, "birth_time", lambda path: None)
     whisper = inference.ReplayServer([pair("whisper-sv-verbose") for _ in range(30)])
     llama = inference.ReplayServer([pair("llama-cleanup-ambient") for _ in range(30)])
     try:
