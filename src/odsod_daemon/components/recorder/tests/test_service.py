@@ -431,6 +431,7 @@ async def test_a_udisks_error_does_not_escape(root: Path, tmp_path: Path) -> Non
     assert fake.closed == 1
 
 
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
 async def test_a_device_is_handled_once_per_plug_in(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
