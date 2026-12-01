@@ -22,6 +22,8 @@ class UnitState:
     sub_state: str
     result: str
     state_change_timestamp: int
+    # `not-found`: no unit file. LoadUnit gives such a unit an object anyway.
+    load_state: str = "loaded"
 
 
 class UnitStateSource(Protocol):
@@ -73,6 +75,7 @@ async def read_state(unit: str, scope: str, properties: Any) -> UnitState:
     result = "" if interface is None else str(await value(interface, "Result"))
     active = str(await value(_UNIT_INTERFACE, "ActiveState"))
     sub = str(await value(_UNIT_INTERFACE, "SubState"))
+    load = str(await value(_UNIT_INTERFACE, "LoadState"))
     changed = int(await value(_UNIT_INTERFACE, "StateChangeTimestamp"))
     return UnitState(
         unit=unit,
@@ -81,6 +84,7 @@ async def read_state(unit: str, scope: str, properties: Any) -> UnitState:
         sub_state=sub,
         result=result,
         state_change_timestamp=changed,
+        load_state=load,
     )
 
 

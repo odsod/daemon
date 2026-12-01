@@ -26,6 +26,7 @@ def evaluate(snapshot: Snapshot, config: ControlConfig) -> StatusReport:
             paused=snapshot.paused_since is not None,
             inference=snapshot.inference,
             satellite=snapshot.satellite,
+            keys=snapshot.keys,
         )
         services.append(
             ServiceState(

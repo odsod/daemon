@@ -36,6 +36,8 @@ class FileUnitStates:
             "running" if active == "active" else "dead",
             "success",
             0,
+            # Like systemd: LoadUnit of a unit with no file gives `not-found`.
+            "loaded" if unit in states or active == "active" else "not-found",
         )
 
     async def close(self):

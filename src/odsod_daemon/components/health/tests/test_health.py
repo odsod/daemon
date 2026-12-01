@@ -1,3 +1,4 @@
+import dataclasses
 from datetime import timedelta
 from pathlib import Path
 
@@ -82,9 +83,9 @@ def test_partial_build_requires_shipped_units(missing):
     assert evaluate(snapshot, ControlConfig()).exit_code == 2
 
 
-def test_unit_grace_failure_rollback_and_scope(monkeypatch):
-    monkeypatch.setattr(units, "SERVICES", (*units.SERVICES, "keys"))
+def test_unit_grace_failure_rollback_and_scope():
     snapshot = healthy()
+    snapshot.keys = True
     snapshot.units["keys"] = state("keys", "inactive", age=2)
     assert evaluate(snapshot, ControlConfig()).exit_code == 0
     snapshot.units["keys"] = state("keys", "failed", age=0)
@@ -689,3 +690,25 @@ async def test_snapshot_reads_each_recorders_import_and_waiting_audio(
     }
     report = evaluate(snapshot, ControlConfig())
     assert report.recorders == snapshot.recorders
+
+
+@pytest.mark.parametrize("load", ["loaded", "not-found", None])
+async def test_snapshot_reads_the_keys_system_unit(tmp_path: Path, load):
+    # install --system ships keys, so the user SERVICES list never names it.
+    roots = paths.Roots(tmp_path / "state", tmp_path / "run", tmp_path / "config")
+    source = systemd.FakeUnitStates()
+    if load is not None:
+        keys = state("keys", "active" if load == "loaded" else "inactive")
+        source.set(dataclasses.replace(keys, load_state=load))
+    snapshot = await gather(
+        roots,
+        source,
+        now=NOW,
+        tracker=BacklogTracker(roots.state),
+        settings=ControlConfig(),
+    )
+    report = evaluate(snapshot, ControlConfig())
+    service = next(s for s in report.services if s.unit == units.unit("keys"))
+    assert snapshot.keys is (load == "loaded")
+    assert service.expected is (load == "loaded")
+    assert service.active_state == ("active" if load == "loaded" else "missing")
