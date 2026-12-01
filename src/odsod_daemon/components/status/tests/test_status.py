@@ -84,7 +84,7 @@ def test_recorder_lines_list_each_last_import_and_waiting_audio() -> None:
         dictation=DictationState(available=True, reason="connected"),
         ts="now",
         recorders={
-            "voicetracer": RecorderState(
+            "odsod-voicetracer": RecorderState(
                 last_import="2026-11-30T22:00:00.000Z", waiting=12, seconds=240
             ),
             "old-recorder": RecorderState(),
@@ -92,7 +92,7 @@ def test_recorder_lines_list_each_last_import_and_waiting_audio() -> None:
     )
     text = render(report)
     assert (
-        "recorder voicetracer: last import 2026-11-30T22:00:00.000Z, "
+        "recorder odsod-voicetracer: last import 2026-11-30T22:00:00.000Z, "
         "12 utterances (4 min) waiting" in text
     )
     assert (
@@ -110,7 +110,7 @@ def test_status_json_lists_recorders(fake_control, monkeypatch) -> None:
             dictation=DictationState(available=True, reason="connected"),
             ts="now",
             recorders={
-                "voicetracer": RecorderState(
+                "odsod-voicetracer": RecorderState(
                     last_import="2026-11-30T22:00:00.000Z", waiting=12, seconds=240
                 )
             },
@@ -120,7 +120,7 @@ def test_status_json_lists_recorders(fake_control, monkeypatch) -> None:
     result = CliRunner().invoke(app, ["status", "--json"])
     assert result.exit_code == 0
     assert json.loads(result.stdout)["recorders"] == {
-        "voicetracer": {
+        "odsod-voicetracer": {
             "last_import": "2026-11-30T22:00:00.000Z",
             "waiting": 12,
             "seconds": 240.0,
@@ -128,6 +128,6 @@ def test_status_json_lists_recorders(fake_control, monkeypatch) -> None:
     }
     text = CliRunner().invoke(app, ["status"]).stdout
     assert (
-        "recorder voicetracer: last import 2026-11-30T22:00:00.000Z, "
+        "recorder odsod-voicetracer: last import 2026-11-30T22:00:00.000Z, "
         "12 utterances (4 min) waiting" in text
     )

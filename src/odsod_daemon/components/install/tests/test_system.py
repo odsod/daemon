@@ -290,7 +290,7 @@ def test_a_bad_recorder_section_stops_the_install(
             {
                 "recorder": {
                     "devices": [
-                        {"name": "voicetracer", "serial": "x", "profile": "nope"}
+                        {"name": "odsod-voicetracer", "serial": "x", "profile": "nope"}
                     ]
                 }
             }
