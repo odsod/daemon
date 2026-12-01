@@ -143,3 +143,13 @@
   texts; an expired file is a `recorder-file` Warning with the
   delete-by-hand advice; status shows each recorder's waiting utterances
   and minutes.
+- 2026-12-01: R5 desktop. The DVT2075 imported REC001 (42 s) and REC002
+  (21 min) 3 s after plug-in (AC-1), in 32 s total (AC-2), unmounted, and
+  left USB 33 s later (the recorder drops USB on the stop command); the
+  owner saw "Safe to unplug" (AC-9). A second plug-in found no files.
+- 2026-12-01: R5 fix. On Linux vfat `st_ctime` is the change time, so
+  REC002 sat 21 min late (its own "6.43 p.m." at 19:04). The profile now
+  reads the creation time with `statx` (`stx_btime`), else modified -
+  length. The recorder is now `odsod-voicetracer`; the two recordings were
+  placed again at the right starts and the old root and vault inbox files
+  replaced.
