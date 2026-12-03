@@ -1,0 +1,450 @@
+"""The interaction case, the `diarization` setup kind and its measures."""
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+from odsod_daemon.components.bench import (
+    cases,
+    report,
+    runner,
+    sandbox,
+    score,
+    setups,
+)
+from odsod_daemon.components.bench.contract import BenchResult, ResultLine
+from odsod_daemon.components.bench.tests.conftest import (
+    add_interaction,
+    config,
+    write_audio,
+)
+from odsod_daemon.lib import clock, documents, paths, streams
+
+BENCH = {
+    "cases": {
+        "ambient_per_language": 0,
+        "dictation": 0,
+        "interactions": 1,
+        "min_s": 2,
+        "max_s": 30,
+        "max_per_hour": 1,
+        "seed": 3,
+    }
+}
+OWNER = {"owner_name": "Owner", "speaker_precedence": "signals_first"}
+DOCUMENT = """---
+type: interaction
+id: abc
+---
+
+# Sync
+
+## Transcript
+
+[10:00:00] **Alice:** Hej på dig <!-- id:line-1 spk:c0 -->
+[10:00:10] **Speaker 1:** Och hej <!-- id:line-2 spk:c1 -->
+[10:00:20] 📝 **Note:** kolla siffrorna
+"""
+LINES = [
+    {"id": "line-1", "start": 0, "end": 10, "name": "Alice", "text": "Hej på dig"},
+    {"id": "line-2", "start": 10, "end": 20, "name": "Speaker 1", "text": "Och hej"},
+]
+SETUP = {
+    "name": "diarization",
+    "kind": "diarization",
+    "cases": ["interaction"],
+    "diarization": {
+        "settings": {"cluster_threshold": 1.1},
+        "interactions": {"speaker_precedence": "voiceprint_first"},
+    },
+}
+
+
+def add_interaction_case(
+    root: Path, *, recorder: bool = False, with_lines: bool = True
+) -> str:
+    """An interaction with audio, a document and (optionally) text records."""
+    config(root, {"bench": BENCH, "interactions": OWNER})
+    start = clock.utc_now() - timedelta(hours=2)
+    if recorder:
+        (root / "state/events/recorder").mkdir(parents=True, exist_ok=True)
+        write_audio(root, "mic", start=start)
+    else:
+        write_audio(root, "mic", start=start)
+        write_audio(root, "sys", start=start)
+    ident = "abc"
+    end = start + timedelta(seconds=20)
+    add_interaction(root, start, end, ident=ident, document="doc.md")
+    (root / "state/documents/interactions/doc.md").write_text(DOCUMENT)
+    if with_lines:
+        for line in LINES:
+            at = start + timedelta(seconds=line["start"])
+            record = {
+                "ts": clock.iso(at),
+                "kind": "text",
+                "input": line["id"],
+                "outcome": "ok",
+                "channel": "mic" if recorder else "sys",
+                "start": clock.iso(at),
+                "end": clock.iso(at + timedelta(seconds=10)),
+                "text": line["text"],
+            }
+            streams.append(streams.day_path(root / "state/text", at.date()), record)
+    return ident
+
+
+def case(root: Path) -> cases.BenchCase:
+    written = cases.top_up(
+        paths.roots(), setups.CaseTargets.model_validate(BENCH["cases"]), seed=3
+    )
+    assert written == ["int-abc"]
+    return next(
+        item for item in cases.load_cases(paths.roots()) if item.id == "int-abc"
+    )
+
+
+def interaction_setup(**overrides) -> setups.Setup:
+    value = {**SETUP, **overrides}
+    return setups.Setup.model_validate(value)
+
+
+# --- the case itself (unit 7: recorder roots, lines, signals, draft truth) ---
+
+
+def test_a_recorder_case_keeps_only_its_mic_channel(bench_root):
+    config(bench_root, {"bench": BENCH, "interactions": OWNER})
+    add_interaction_case(bench_root, recorder=True)
+
+    stored = case(bench_root)
+
+    directory = cases.case_dir(paths.roots(), stored.id)
+    assert (directory / "mic.wav").exists()
+    assert not (directory / "sys.wav").exists()
+    assert sandbox.diarized_channel(directory) == "mic"
+
+
+def test_a_desktop_case_keeps_both_channels_and_diarizes_sys(bench_root):
+    config(bench_root, {"bench": BENCH, "interactions": OWNER})
+    add_interaction_case(bench_root)
+
+    stored = case(bench_root)
+
+    directory = cases.case_dir(paths.roots(), stored.id)
+    assert (directory / "mic.wav").exists() and (directory / "sys.wav").exists()
+    assert sandbox.diarized_channel(directory) == "sys"
+
+
+def test_an_interaction_case_saves_lines_signals_and_the_draft_truth(bench_root):
+    config(bench_root, {"bench": BENCH, "interactions": OWNER})
+    add_interaction_case(bench_root)
+    streams.append(
+        streams.day_path(
+            bench_root / "state/events/signals",
+            (clock.utc_now() - timedelta(hours=2)).date(),
+        ),
+        {
+            "ts": clock.iso(),
+            "at": clock.iso(clock.utc_now() - timedelta(hours=2)),
+            "kind": "speaking",
+            "platform": "meet",
+            "code": "abc",
+            "names": ["Alice"],
+        },
+    )
+
+    stored = case(bench_root)
+
+    directory = cases.case_dir(paths.roots(), stored.id)
+    lines = json.loads((directory / "lines.json").read_text())["lines"]
+    assert [line["id"] for line in lines] == ["line-1", "line-2"]
+    assert [line["name"] for line in lines] == ["Alice", "Speaker 1"]
+    assert all(line["start"] and line["end"] for line in lines)
+    signals = json.loads((directory / "signals.json").read_text())["signals"]
+    assert [signal["kind"] for signal in signals] == ["speaking"]
+    assert cases.reference_speakers(paths.roots(), stored) == {
+        "line-1": "Alice",
+        "line-2": "Speaker 1",
+    }
+
+
+def test_parse_document_reads_ids_clusters_and_names():
+    lines = cases.parse_document(DOCUMENT)
+    assert [(line.id, line.name, line.cluster) for line in lines] == [
+        ("line-1", "Alice", "c0"),
+        ("line-2", "Speaker 1", "c1"),
+    ]
+    assert lines[0].text == "Hej på dig"
+
+
+# --- leave-one-out ---
+
+
+def test_leave_one_out_drops_the_cases_own_references_and_samples(bench_root):
+    from odsod_daemon.components.diarization.contract import Person, VoiceRef
+
+    stored = upsert_case(bench_root)
+    entries = [
+        Person(
+            name="Alice",
+            voices=[
+                VoiceRef(host=stored.host, interaction=stored.source_id, cluster="c0"),
+                VoiceRef(host=stored.host, interaction="other", cluster="c1"),
+            ],
+        )
+    ]
+    kept = sandbox.people_without_case(entries, stored)
+    assert [voice.interaction for voice in kept[0].voices] == ["other"]
+
+    samples = [
+        {"start": stored.start, "end": stored.end, "name": "Alice"},
+        {
+            "start": clock.iso(clock.utc_now() - timedelta(days=9)),
+            "end": clock.iso(
+                clock.utc_now() - timedelta(days=9) + timedelta(seconds=10)
+            ),
+            "name": "Bob",
+        },
+    ]
+    kept = sandbox.voices_without_case(samples, stored)
+    assert [sample["name"] for sample in kept] == ["Bob"]
+
+
+def test_the_sandbox_writes_the_host_references_minus_the_case(bench_root):
+    roots = paths.roots()
+    stored = upsert_case(bench_root)
+    (bench_root / "config/people.yaml").write_text(
+        "- name: Alice\n  voices:\n"
+        f"    - host: {stored.host}\n      interaction: {stored.source_id}\n"
+        "      cluster: c0\n"
+    )
+    now = clock.utc_now()
+    streams.append(
+        streams.day_path(bench_root / "state/voices", now.date()),
+        {
+            "ts": clock.iso(),
+            "kind": "sample",
+            "name": "Alice",
+            "source": "owner",
+            "host": stored.host,
+            "start": stored.start,
+            "end": stored.end,
+            "duration_s": 20.0,
+            "setup": "x",
+            "embedding_b64": "AAAA",
+        },
+    )
+    base = bench_root / "sandbox"
+    for name in ("state", "run", "config"):
+        (base / name).mkdir(parents=True)
+    sandbox._write_diarization_config(base, roots, interaction_setup(), stored)
+
+    people = (base / "config/people.yaml").read_text()
+    assert "voices: []" in people
+    assert not list((base / "state/voices").glob("*.jsonl"))
+    conf = json.loads((base / "config/config.json").read_text())
+    assert conf["diarization"]["cluster_threshold"] == 1.1
+    assert conf["diarization"]["enabled"] is True
+    assert conf["interactions"]["speaker_precedence"] == "voiceprint_first"
+    assert conf["common"]["host"] == stored.host
+
+
+# --- the diarization run ---
+
+
+def fake_call(calls: list[list[str]], *, fail: str | None = None):
+    def call(args, base, *, timeout_s=None, label=None):
+        calls.append(list(args))
+        if args[:2] == ["diarize", "run"]:
+            if fail is not None:
+                return fail
+            ident = args[args.index("--id") + 1]
+            channel = args[args.index("--channel") + 1]
+            streams.append(
+                streams.day_path(base / "state/diarization", clock.utc_now().date()),
+                {
+                    "ts": clock.iso(),
+                    "kind": "diarization",
+                    "input": ident,
+                    "outcome": "ok",
+                    "channel": channel,
+                    "start": args[args.index("--start") + 1],
+                    "end": args[args.index("--end") + 1],
+                    "segments": [],
+                    "clusters": {},
+                    "setup": "s",
+                    "ms": 2500,
+                },
+            )
+            return None
+        documents.write(
+            base / "state/documents/interactions/doc.md",
+            "---\ntype: interaction\n---\n\n# T\n\n## Transcript\n\n"
+            "[10:00:00] **Alice:** Hej <!-- id:line-1 spk:c0 -->\n"
+            "[10:00:10] **Speaker 1:** Och hej <!-- id:line-2 spk:c1 -->\n",
+        )
+        return None
+
+    return call
+
+
+def test_the_run_passes_the_setup_and_reads_the_document(bench_root, monkeypatch):
+    stored = upsert_case(bench_root)
+    setup = interaction_setup()
+    manifest = setups.manifest(setup, paths.roots())
+    calls: list[list[str]] = []
+    monkeypatch.setattr(sandbox, "call", fake_call(calls))
+
+    result = sandbox.run_diarization(setup, manifest, paths.roots(), stored)
+
+    assert result.outcome == "ok"
+    assert result.diarize_ms == 2500
+    assert result.seconds == 20.0
+    assert [
+        (line.id, line.name, line.cluster, line.seconds) for line in result.lines
+    ] == [
+        ("line-1", "Alice", "c0", 10.0),
+        ("line-2", "Speaker 1", "c1", 10.0),
+    ]
+    diarize = calls[0]
+    assert diarize[:3] == ["diarize", "run", "--host"]
+    assert diarize[diarize.index("--channel") + 1] == "sys"
+    assert diarize[diarize.index("--owner") + 1] == "Owner"
+    assert calls[1] == ["run", "interactions", "--once"]
+
+
+def test_a_failed_child_gives_a_failed_result(bench_root, monkeypatch):
+    stored = upsert_case(bench_root)
+    setup = interaction_setup()
+    monkeypatch.setattr(sandbox, "call", fake_call([], fail="diarization: no models"))
+
+    result = sandbox.run_diarization(
+        setup, setups.manifest(setup, paths.roots()), paths.roots(), stored
+    )
+
+    assert result.outcome == "failed"
+    assert result.error == "diarization: no models"
+    assert result.seconds == 20.0
+
+
+def test_runner_writes_the_lines_and_the_run_time(bench_root, monkeypatch):
+    stored = upsert_case(bench_root)
+    setup = interaction_setup()
+    monkeypatch.setattr(sandbox, "call", fake_call([]))
+
+    summary = runner.run(paths.roots(), setup)
+
+    assert summary.ok == 1
+    written = json.loads(
+        (
+            cases.case_dir(paths.roots(), stored.id)
+            / "results"
+            / f"{summary.fingerprint}.json"
+        ).read_text()
+    )
+    assert written["diarize_ms"] == 2500
+    assert written["seconds"] == 20.0
+    assert [line["name"] for line in written["lines"]] == ["Alice", "Speaker 1"]
+
+
+# --- setups, measures and report rows ---
+
+
+def test_the_three_precedence_setups_differ(bench_root):
+    roots = paths.roots()
+    presets = setups.precedence_setups()
+    assert [setup.name for setup in presets] == [
+        "diarization-signals_first",
+        "diarization-voiceprint_first",
+        "diarization-cluster_vote",
+    ]
+    fingerprints = {setups.manifest(setup, roots).fingerprint for setup in presets}
+    assert len(fingerprints) == 3
+    assert {
+        setups.manifest(setup, roots).settings["interactions"]["speaker_precedence"]
+        for setup in presets
+    } == {"signals_first", "voiceprint_first", "cluster_vote"}
+
+
+def test_a_diarization_setup_needs_its_section():
+    with pytest.raises(ValueError, match="diarization section"):
+        setups.Setup.model_validate(
+            {"name": "x", "kind": "diarization", "cases": ["interaction"]}
+        )
+    with pytest.raises(ValueError, match="asr section"):
+        setups.Setup.model_validate({"name": "x", "kind": "asr"})
+
+
+def line(truth, produced, cluster="c0", seconds=10.0):
+    return score.SpeakerLine(
+        truth=truth, produced=produced, cluster=cluster, seconds=seconds
+    )
+
+
+def test_the_speaker_measures():
+    known = {"Alice", "Owner"}
+    lines = [
+        line("Alice", "Alice", "c0"),
+        line("Bob", "Speaker 1", "c1"),
+        line("Bob", "Speaker 1", "c1"),
+        line("Carol", "Alice", "c0"),
+    ]
+    # One of four lines carries the right name.
+    assert score.speaker_accuracy(lines) == pytest.approx(0.25)
+    # c0 holds Alice and one wrong Carol line; c1 holds Bob twice, so each
+    # cluster takes its majority name and both are right.
+    assert score.cluster_accuracy(lines, known) == pytest.approx(1.0)
+    # Carol is unknown and got a known person's name.
+    assert score.voiceprint_far(lines, known) == pytest.approx(1 / 3)
+    assert score.diarize_rtf([(2500, 20.0), (1500, 20.0)]) == pytest.approx(0.1)
+    assert score.speaker_accuracy([]) is None
+    assert score.cluster_accuracy([line("Alice", "Alice")], known) is None
+    assert score.diarize_rtf([]) is None
+
+
+def test_the_report_holds_the_four_speaker_rows(bench_root):
+    roots = paths.roots()
+    stored = upsert_case(bench_root)
+    (bench_root / "config/people.yaml").write_text("- name: Alice\n")
+    (cases.case_dir(roots, stored.id) / "reference_speakers.yaml").write_text(
+        "line-1: Alice\nline-2: Bob\n"
+    )
+    cases.accept(roots, [stored.id], by="owner")
+    manifest = setups.manifest(interaction_setup(), roots)
+    result = BenchResult(
+        setup=manifest,
+        outcome="ok",
+        ts=clock.iso(),
+        seconds=20.0,
+        diarize_ms=2000,
+        lines=[
+            ResultLine(id="line-1", seconds=10.0, name="Alice", cluster="c0"),
+            ResultLine(id="line-2", seconds=10.0, name="Speaker 1", cluster="c1"),
+        ],
+    )
+    documents.write_json(
+        cases.case_dir(roots, stored.id) / "results" / f"{manifest.fingerprint}.json",
+        result.model_dump(mode="json", exclude_none=True),
+    )
+
+    rows = {row.measure: row for row in report.rows(roots)}
+
+    assert rows["speaker_accuracy"].score == 50.0
+    assert rows["speaker_accuracy"].target == 90
+    assert rows["cluster_accuracy"].score == 100.0
+    assert rows["voiceprint_far"].score == 0.0
+    assert rows["diarize_rtf"].score == pytest.approx(0.1)
+    assert rows["diarize_rtf"].unit == "rtf"
+    assert all(row.accepted == 1 and row.failed == 0 for row in rows.values())
+
+
+def upsert_case(root: Path) -> cases.BenchCase:
+    """Write the interaction case without running top-up again."""
+    known = [item for item in cases.load_cases(paths.roots()) if item.id == "int-abc"]
+    if known:
+        return known[0]
+    add_interaction_case(root)
+    return case(root)

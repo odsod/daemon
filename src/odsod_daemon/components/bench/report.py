@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
+import yaml
 from pydantic import BaseModel, Field
 
 from odsod_daemon.components.bench import cases, score
@@ -12,19 +13,22 @@ from odsod_daemon.components.bench.contract import (
     BenchCase,
     BenchResult,
     Live,
+    Measure,
     ReportRow,
+    Unit,
 )
-from odsod_daemon.lib import glossary, paths
+from odsod_daemon.components.diarization.contract import Person
+from odsod_daemon.lib import config, glossary, paths
 
 
 @dataclass(frozen=True)
 class Group:
-    measure: Literal["wer", "glossary", "latency", "phantom", "lost"]
+    measure: Measure
     name: str
     kind: str
     channel: str | None
     language: str | None
-    unit: Literal["%", "ms"]
+    unit: Unit
     target: float | None
     criterion: str
 
@@ -148,6 +152,46 @@ GROUPS = (
         1,
         "live-transcript AC-19",
     ),
+    Group(
+        "speaker_accuracy",
+        "interaction",
+        "interaction",
+        None,
+        None,
+        "%",
+        90,
+        "interactions AC-4, AC-22",
+    ),
+    Group(
+        "cluster_accuracy",
+        "interaction",
+        "interaction",
+        None,
+        None,
+        "%",
+        85,
+        "interactions AC-22",
+    ),
+    Group(
+        "voiceprint_far",
+        "interaction",
+        "interaction",
+        None,
+        None,
+        "%",
+        2,
+        "interactions AC-23",
+    ),
+    Group(
+        "diarize_rtf",
+        "interaction",
+        "interaction",
+        None,
+        None,
+        "rtf",
+        None,
+        "interactions AC-24",
+    ),
 )
 
 
@@ -166,6 +210,8 @@ class Bucket:
     references: list[str] = field(default_factory=list)
     outputs: list[str] = field(default_factory=list)
     latencies: list[float] = field(default_factory=list)
+    speaker: list[score.SpeakerLine] = field(default_factory=list)
+    rtf: list[tuple[float, float]] = field(default_factory=list)
 
     @property
     def counted(self) -> int:
@@ -174,6 +220,35 @@ class Bucket:
 
 def glossary_terms(roots: paths.Roots) -> list[str]:
     return glossary.terms(glossary.current(roots))
+
+
+class InteractionsPeek(BaseModel):
+    """The part of the `interactions` section that scoring needs."""
+
+    model_config = {"extra": "ignore"}
+
+    owner_name: str = "Owner"
+    owner_aliases: list[str] = []
+
+
+def _people(roots: paths.Roots) -> list[Person]:
+    path = roots.config / "people.yaml"
+    if not path.exists():
+        return []
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        return []
+    return [Person.model_validate(item) for item in raw]
+
+
+def known_names(roots: paths.Roots) -> set[str]:
+    """The people a voiceprint may name, and the owner (ADR-0028)."""
+    try:
+        section = config.section("interactions", InteractionsPeek, roots=roots)
+    except config.ConfigError:
+        section = InteractionsPeek()
+    names = {person.name for person in _people(roots)}
+    return names | {section.owner_name, *section.owner_aliases}
 
 
 def _latency(result: BenchResult, case: BenchCase, roots: paths.Roots) -> int | None:
@@ -185,6 +260,11 @@ def _latency(result: BenchResult, case: BenchCase, roots: paths.Roots) -> int | 
         return result.latency_ms
     live = Live.model_validate_json(path.read_text())
     return live.ready_ms if live.ready_ms is not None else result.latency_ms
+
+
+def outcome_has_lines(bucket: Bucket) -> bool:
+    """Whether this group scores the transcript lines of a document."""
+    return bucket.group.kind == "interaction"
 
 
 def _count(
@@ -212,6 +292,23 @@ def _count(
     latency = _latency(result, case, roots)
     if latency is not None:
         bucket.latencies.append(float(latency))
+    if outcome_has_lines(bucket):
+        truth = cases.reference_speakers(roots, case)
+        for line in result.lines:
+            name = truth.get(line.id)
+            if name is None:
+                continue
+            # A cluster id is local to its case.
+            bucket.speaker.append(
+                score.SpeakerLine(
+                    truth=name,
+                    produced=line.name,
+                    cluster=f"{case.id}:{line.cluster or line.name}",
+                    seconds=line.seconds,
+                )
+            )
+        if result.diarize_ms is not None and result.seconds:
+            bucket.rtf.append((float(result.diarize_ms), result.seconds))
 
 
 def rows(
@@ -220,6 +317,7 @@ def rows(
     """One row per measure, group, fingerprint and review state."""
     buckets: dict[tuple[str, str, str, str], Bucket] = {}
     terms = glossary_terms(roots)
+    known = known_names(roots)
     for case in cases.load_cases(roots):
         accepted = cases.is_accepted(roots, case)
         reference = cases.reference(roots, case)
@@ -243,10 +341,10 @@ def rows(
                 key = (group.name, group.measure, result.setup.fingerprint, "draft")
                 draft = buckets.setdefault(key, Bucket(group, result, state="draft"))
                 _count(draft, result, reference, case, roots, counted=True)
-    return [_row(bucket, terms) for bucket in buckets.values()]
+    return [_row(bucket, terms, known) for bucket in buckets.values()]
 
 
-def _row(bucket: Bucket, terms: list[str]) -> ReportRow:
+def _row(bucket: Bucket, terms: list[str], known: set[str]) -> ReportRow:
     group, manifest = bucket.group, bucket.result.setup
     row = ReportRow(
         measure=group.measure,
@@ -275,6 +373,17 @@ def _row(bucket: Bucket, terms: list[str]) -> ReportRow:
     elif group.measure == "lost" and count:
         value = score.lost_rate(bucket.references, bucket.outputs)
         row.score = None if value is None else round(value * 100, 2)
+    elif group.measure == "speaker_accuracy" and bucket.speaker:
+        value = score.speaker_accuracy(bucket.speaker)
+        row.score = None if value is None else round(value * 100, 2)
+    elif group.measure == "cluster_accuracy" and bucket.speaker:
+        value = score.cluster_accuracy(bucket.speaker, known)
+        row.score = None if value is None else round(value * 100, 2)
+    elif group.measure == "voiceprint_far" and bucket.speaker:
+        value = score.voiceprint_far(bucket.speaker, known)
+        row.score = None if value is None else round(value * 100, 2)
+    elif group.measure == "diarize_rtf" and bucket.rtf:
+        row.score = score.diarize_rtf(bucket.rtf)
     elif group.measure == "latency" and bucket.latencies:
         row.label = "text-ready, partial" if manifest.name == "live" else "request time"
         p50 = score.percentile(bucket.latencies, 0.5)

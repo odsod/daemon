@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import random
+import re
 import shutil
 import wave
 from collections import Counter, defaultdict
@@ -12,8 +13,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
+import yaml
 from pydantic import BaseModel, ConfigDict
 
 from odsod_daemon.components.bench import setups
@@ -30,6 +32,54 @@ from odsod_daemon.lib import audio, clock, documents, paths, streams
 POSTROLL_S = 0.150
 """Dictation adds this after the release (ADR-0013)."""
 DRAFT_BY = "bench"
+LINE = re.compile(
+    r"^\[(?P<at>\d{2}:\d{2}:\d{2})\] (?:📝 )?\*\*(?P<name>.+?):\*\* (?P<text>.*)$"
+)
+COMMENT = re.compile(
+    r" <!-- id:(?P<id>\S+)(?: spk:(?P<cluster>\S+))?(?: heard: .*?)? -->$"
+)
+
+
+@dataclass(frozen=True)
+class DocumentLine:
+    """One transcript line of an interaction document (ADR-0016)."""
+
+    id: str
+    at: str
+    name: str
+    text: str
+    cluster: str | None = None
+
+
+def parse_document(text: str) -> list[DocumentLine]:
+    """The speech lines of a document, with their ID and cluster."""
+    found: list[DocumentLine] = []
+    for raw in text.splitlines():
+        match = LINE.match(raw)
+        if match is None:
+            continue
+        body = match["text"]
+        comment = COMMENT.search(body)
+        line_id = None
+        cluster = None
+        if comment is not None:
+            line_id = comment["id"]
+            cluster = comment["cluster"]
+            body = body[: comment.start()]
+        if line_id is None:
+            continue  # a note carries no utterance ID
+        found.append(
+            DocumentLine(
+                id=line_id,
+                at=match["at"],
+                name=match["name"],
+                text=body,
+                cluster=cluster,
+            )
+        )
+    return found
+
+
 INTERACTION_REFERENCE = (
     "# Reference: decisions and next steps\n\n## Decided\n\n## Next\n"
 )
@@ -66,6 +116,8 @@ class Candidate:
     raw: bool
     live: Live
     ts: str
+    # An interaction case: the channels of its host root (ADR-0028).
+    channels: tuple[str, ...] = ("mic", "sys")
 
 
 def case_root(roots: paths.Roots) -> Path:
@@ -204,9 +256,8 @@ def _interaction_candidates(
         begin, end = clock.parse_iso(record["start"]), clock.parse_iso(record["end"])
         if (end - begin).total_seconds() > targets.max_interaction_min * 60:
             continue
-        if not available(roots, "mic", begin, end):
-            continue
-        if not available(roots, "sys", begin, end):
+        channels = audio.channels(roots.state)
+        if not all(available(roots, name, begin, end) for name in channels):
             continue
         picked.append(
             Candidate(
@@ -220,6 +271,7 @@ def _interaction_candidates(
                 raw=False,
                 live=Live(),
                 ts=record["ts"],
+                channels=channels,
             )
         )
     return picked
@@ -359,9 +411,10 @@ def write_case(
     directory.mkdir(parents=True, exist_ok=True)
 
     if candidate.kind == "interaction":
-        for channel, name in (("mic", "mic.wav"), ("sys", "sys.wav")):
+        channels = audio.channels(source.state)
+        for channel in channels:
             pcm = audio.cut(source.state, channel, candidate.start, candidate.end)
-            (directory / name).write_bytes(_wav(pcm))
+            (directory / f"{channel}.wav").write_bytes(_wav(pcm))
     else:
         channel = "mic" if candidate.channel == "dic" else str(candidate.channel)
         pcm = audio.cut(source.state, channel, candidate.start, candidate.end)
@@ -383,6 +436,8 @@ def write_case(
         commit=setups.commit(roots),
     )
     documents.write_json(directory / "case.json", case.model_dump(mode="json"))
+    if candidate.kind == "interaction":
+        write_interaction_case(directory, source, candidate)
     if reference is None:
         if candidate.kind == "interaction":
             reference = INTERACTION_REFERENCE
@@ -398,6 +453,80 @@ def write_case(
     documents.write_json(directory / "review.json", review.model_dump(mode="json"))
     _write_live_result(source, directory, candidate, created)
     return directory
+
+
+def interaction_lines(
+    source: paths.Roots, candidate: Candidate
+) -> list[dict[str, Any]]:
+    """The document's speech lines, with the start and end of their text."""
+    document = source.state / "documents/interactions" / str(candidate.text)
+    if not document.exists():
+        return []
+    times: dict[str, tuple[str, str]] = {}
+    for record in streams.read_days(
+        source.state / "text", candidate.start.date(), candidate.end.date()
+    ):
+        if record.get("start") and record.get("end"):
+            times[str(record.get("input"))] = (record["start"], record["end"])
+    lines: list[dict[str, Any]] = []
+    for line in parse_document(document.read_text(encoding="utf-8")):
+        start, end = times.get(line.id, (None, None))
+        if start is None or end is None:
+            continue
+        lines.append(
+            {
+                "id": line.id,
+                "start": start,
+                "end": end,
+                "name": line.name,
+                "text": line.text,
+                "cluster": line.cluster,
+            }
+        )
+    return lines
+
+
+def interaction_signals(source: paths.Roots, candidate: Candidate) -> list[dict]:
+    """The browser's signals in the interaction's range (ADR-0014)."""
+    found = []
+    for record in streams.read_days(
+        source.state / "events/signals", candidate.start.date(), candidate.end.date()
+    ):
+        try:
+            moment = clock.parse_iso(record.get("at", record["ts"]))
+        except KeyError, ValueError:
+            continue
+        if candidate.start <= moment <= candidate.end:
+            found.append(record)
+    return found
+
+
+def write_interaction_case(
+    directory: Path, source: paths.Roots, candidate: Candidate
+) -> None:
+    """`lines.json`, `signals.json` and the draft `reference_speakers.yaml`."""
+    lines = interaction_lines(source, candidate)
+    documents.write_json(directory / "lines.json", {"lines": lines})
+    documents.write_json(
+        directory / "signals.json", {"signals": interaction_signals(source, candidate)}
+    )
+    # The draft is what the document says; the reviewer fixes what is wrong.
+    truth = {line["id"]: line["name"] for line in lines}
+    documents.write(
+        directory / "reference_speakers.yaml",
+        yaml.safe_dump(truth, allow_unicode=True, sort_keys=False),
+    )
+
+
+def reference_speakers(roots: paths.Roots, case: BenchCase) -> dict[str, str]:
+    """The line id to true name map of an interaction case."""
+    path = case_dir(roots, case.id) / "reference_speakers.yaml"
+    if not path.exists():
+        return {}
+    value = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): str(name) for key, name in value.items()}
 
 
 def from_sources(
