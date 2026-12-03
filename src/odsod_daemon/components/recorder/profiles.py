@@ -18,7 +18,10 @@ from zoneinfo import ZoneInfo
 
 from odsod_daemon.components.recorder.contract import Recording
 
-PAUSE_S = 5.0
+# The DVT2075 closes a file up to 6 s after its last sample, with no pause
+# (FAT modified times have 2 s steps). A shorter pause moves audio by less
+# than this, which no reader notices.
+PAUSE_S = 10.0
 FFPROBE_TIMEOUT_S = 30.0
 AT_FDCWD = -100
 STATX_BTIME = 0x800

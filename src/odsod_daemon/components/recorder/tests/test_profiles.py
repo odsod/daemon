@@ -46,8 +46,9 @@ def test_start_uses_birth_else_modified_minus_length(birth, mtime, length, expec
 @pytest.mark.parametrize(
     "birth,mtime,length,expected",
     [
-        (BIRTH, BIRTH + 65, 60, False),
-        (BIRTH, BIRTH + 65.1, 60, True),
+        (BIRTH, BIRTH + 66, 60, False),
+        (BIRTH, BIRTH + 70, 60, False),
+        (BIRTH, BIRTH + 70.1, 60, True),
         (BIRTH, BIRTH + 120, 60, True),
         (None, BIRTH + 1000, 60, False),
         (0, BIRTH + 1000, 60, False),
