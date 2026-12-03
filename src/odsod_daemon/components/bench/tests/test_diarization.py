@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -65,11 +67,36 @@ SETUP = {
 
 
 def add_interaction_case(
-    root: Path, *, recorder: bool = False, with_lines: bool = True
+    root: Path,
+    *,
+    recorder: bool = False,
+    with_lines: bool = True,
+    meeting: bool = False,
 ) -> str:
     """An interaction with audio, a document and (optionally) text records."""
     config(root, {"bench": BENCH, "interactions": OWNER})
     start = clock.utc_now() - timedelta(hours=2)
+    if meeting:
+        signals = root / "state/events/signals"
+        for record in (
+            {
+                "ts": clock.iso(start - timedelta(seconds=30)),
+                "at": clock.iso(start - timedelta(seconds=30)),
+                "kind": "meeting-start",
+                "platform": "meet",
+                "code": "abc",
+                "title": "Sync",
+            },
+            {
+                "ts": clock.iso(start),
+                "at": clock.iso(start),
+                "kind": "speaking",
+                "platform": "meet",
+                "code": "abc",
+                "names": ["Alice"],
+            },
+        ):
+            streams.append(streams.day_path(signals, start.date()), record)
     if recorder:
         (root / "state/events/recorder").mkdir(parents=True, exist_ok=True)
         write_audio(root, "mic", start=start)
@@ -213,6 +240,28 @@ def test_leave_one_out_drops_the_cases_own_references_and_samples(bench_root):
     assert [sample["name"] for sample in kept] == ["Bob"]
 
 
+def test_the_setup_models_reach_the_sandbox_config(bench_root):
+    stored = upsert_case(bench_root)
+    setup = interaction_setup(
+        diarization={
+            "embedding_model": "campplus",
+            "segmentation_model": "pyannote-segmentation-3.0",
+            "settings": {},
+            "interactions": {},
+        }
+    )
+    base = bench_root / "sandbox"
+    for name in ("state", "run", "config"):
+        (base / name).mkdir(parents=True)
+    sandbox._write_diarization_config(base, paths.roots(), setup, stored)
+
+    conf = json.loads((base / "config/config.json").read_text())
+    assert conf["diarization"]["embedding_model"] == "campplus"
+    assert conf["diarization"]["segmentation_model"] == "pyannote-segmentation-3.0"
+    manifest = setups.manifest(setup, paths.roots())
+    assert manifest.model.name == "campplus"
+
+
 def test_the_sandbox_writes_the_host_references_minus_the_case(bench_root):
     roots = paths.roots()
     stored = upsert_case(bench_root)
@@ -255,9 +304,20 @@ def test_the_sandbox_writes_the_host_references_minus_the_case(bench_root):
 # --- the diarization run ---
 
 
-def fake_call(calls: list[list[str]], *, fail: str | None = None):
+def fake_call(
+    calls: list[list[str]],
+    *,
+    fail: str | None = None,
+    before=None,
+    after=None,
+):
+    """A fake child: ``before`` sees the sandbox at `diarize run`, ``after``
+    at `interactions --once`."""
+
     def call(args, base, *, timeout_s=None, label=None):
         calls.append(list(args))
+        if args[:2] == ["diarize", "run"] and before is not None:
+            before(base)
         if args[:2] == ["diarize", "run"]:
             if fail is not None:
                 return fail
@@ -280,6 +340,8 @@ def fake_call(calls: list[list[str]], *, fail: str | None = None):
                 },
             )
             return None
+        if after is not None:
+            after(base)
         documents.write(
             base / "state/documents/interactions/doc.md",
             "---\ntype: interaction\n---\n\n# T\n\n## Transcript\n\n"
@@ -289,6 +351,39 @@ def fake_call(calls: list[list[str]], *, fail: str | None = None):
         return None
 
     return call
+
+
+def test_the_rtf_uses_the_audio_range(bench_root, monkeypatch):
+    """`diarize run` reads the whole range, not just the speaking time."""
+    stored = upsert_case(bench_root)
+    # Five seconds of speech inside the twenty seconds of the case.
+    (cases.case_dir(paths.roots(), stored.id) / "lines.json").write_text(
+        json.dumps(
+            {
+                "lines": [
+                    {
+                        "id": "line-1",
+                        "start": stored.start,
+                        "end": clock.iso(
+                            clock.parse_iso(stored.start) + timedelta(seconds=5)
+                        ),
+                        "channel": "sys",
+                        "name": "Alice",
+                        "text": "Hej",
+                    }
+                ]
+            }
+        )
+    )
+    setup = interaction_setup()
+    monkeypatch.setattr(sandbox, "call", fake_call([]))
+
+    result = sandbox.run_diarization(
+        setup, setups.manifest(setup, paths.roots()), paths.roots(), stored
+    )
+
+    assert result.outcome == "ok"
+    assert result.seconds == 20.0  # the case range, not 5 s of speech
 
 
 def test_the_run_passes_the_setup_and_reads_the_document(bench_root, monkeypatch):
@@ -378,9 +473,21 @@ def test_a_diarization_setup_needs_its_section():
         setups.Setup.model_validate({"name": "x", "kind": "asr"})
 
 
-def line(truth, produced, cluster="c0", seconds=10.0):
+def line(
+    truth,
+    produced,
+    cluster: str | None = "c0",
+    seconds=10.0,
+    case="int-abc",
+    meeting=False,
+):
     return score.SpeakerLine(
-        truth=truth, produced=produced, cluster=cluster, seconds=seconds
+        truth=truth,
+        produced=produced,
+        cluster=cluster,
+        seconds=seconds,
+        case=case,
+        meeting=meeting,
     )
 
 
@@ -392,23 +499,58 @@ def test_the_speaker_measures():
         line("Bob", "Speaker 1", "c1"),
         line("Carol", "Alice", "c0"),
     ]
-    # One of four lines carries the right name.
-    assert score.speaker_accuracy(lines) == pytest.approx(0.25)
+    # Outside a meeting only the known voice counts (AC-22); inside one the
+    # browser names every speaker, so all four count (AC-4).
+    assert score.speaker_accuracy(lines, known) == pytest.approx(1.0)
+    in_meeting = [replace(item, meeting=True) for item in lines]
+    assert score.speaker_accuracy(in_meeting, known) == pytest.approx(0.25)
     # c0 holds Alice and one wrong Carol line; c1 holds Bob twice, so each
     # cluster takes its majority name and both are right.
     assert score.cluster_accuracy(lines, known) == pytest.approx(1.0)
     # Carol is unknown and got a known person's name.
     assert score.voiceprint_far(lines, known) == pytest.approx(1 / 3)
     assert score.diarize_rtf([(2500, 20.0), (1500, 20.0)]) == pytest.approx(0.1)
-    assert score.speaker_accuracy([]) is None
+    assert score.speaker_accuracy([], known) is None
     assert score.cluster_accuracy([line("Alice", "Alice")], known) is None
     assert score.diarize_rtf([]) is None
+
+
+def test_over_splitting_one_voice_does_not_score_100():
+    """One unknown speaker cut into ten clusters keeps one cluster right."""
+    known = {"Alice"}
+    lines = [
+        line("Bob", f"Speaker {index + 1}", f"c{index}", seconds=1.0)
+        for index in range(10)
+    ]
+    assert score.cluster_accuracy(lines, known) == pytest.approx(0.1)
+    # A line without a cluster is wrong, not a cluster of its own.
+    loose = [line("Bob", "Others", None, seconds=1.0)]
+    assert score.cluster_accuracy(loose, known) == pytest.approx(0.0)
+
+
+def test_the_assignment_pairs_clusters_one_to_one():
+    known = {"Alice"}
+    lines = [
+        line("Bob", "Speaker 1", "c0", seconds=6.0),
+        line("Bob", "Speaker 2", "c1", seconds=4.0),
+        line("Carol", "Speaker 1", "c1", seconds=5.0),
+        line("Carol", "Speaker 2", "c0", seconds=5.0),
+    ]
+    # c0 holds Bob 6 s and Carol 5 s; c1 the other way. Any mapping gets one
+    # side right, never both, so the best is 11 of 20 seconds.
+    assert score.cluster_accuracy(lines, known) == pytest.approx(0.55)
 
 
 def test_the_report_holds_the_four_speaker_rows(bench_root):
     roots = paths.roots()
     stored = upsert_case(bench_root)
     (bench_root / "config/people.yaml").write_text("- name: Alice\n")
+    # In a meeting every speaker carries a true name (AC-4).
+    (cases.case_dir(roots, stored.id) / "signals.json").write_text(
+        json.dumps(
+            {"signals": [{"kind": "meeting-start", "platform": "meet", "code": "abc"}]}
+        )
+    )
     (cases.case_dir(roots, stored.id) / "reference_speakers.yaml").write_text(
         "line-1: Alice\nline-2: Bob\n"
     )
@@ -441,10 +583,163 @@ def test_the_report_holds_the_four_speaker_rows(bench_root):
     assert all(row.accepted == 1 and row.failed == 0 for row in rows.values())
 
 
-def upsert_case(root: Path) -> cases.BenchCase:
+def test_editing_the_speaker_truth_reverts_an_accepted_case(bench_root):
+    roots = paths.roots()
+    stored = upsert_case(bench_root)
+    cases.accept(roots, [stored.id], by="owner")
+    assert cases.is_accepted(roots, stored)
+
+    (cases.case_dir(roots, stored.id) / "reference_speakers.yaml").write_text(
+        "line-1: Alice\nline-2: Bob\n"
+    )
+    assert not cases.is_accepted(roots, stored)
+    assert cases.reference_sha256(roots, stored) == cases.reference_sha256(
+        roots, stored
+    )
+
+
+def upsert_case(
+    root: Path, *, recorder: bool = False, meeting: bool = False
+) -> cases.BenchCase:
     """Write the interaction case without running top-up again."""
     known = [item for item in cases.load_cases(paths.roots()) if item.id == "int-abc"]
     if known:
         return known[0]
-    add_interaction_case(root)
+    add_interaction_case(root, recorder=recorder, meeting=meeting)
     return case(root)
+
+
+# --- points 2 and 3: the sandbox mirrors a recorder root and its lines ---
+
+
+def test_the_sandbox_marks_a_recorder_root_and_keeps_the_line_channels(
+    bench_root, monkeypatch
+):
+    stored = upsert_case(bench_root, recorder=True)
+    (cases.case_dir(paths.roots(), stored.id) / "lines.json").write_text(
+        json.dumps(
+            {
+                "lines": [
+                    {
+                        "id": "line-1",
+                        "start": stored.start,
+                        "end": clock.iso(
+                            clock.parse_iso(stored.start) + timedelta(seconds=10)
+                        ),
+                        "channel": "mic",
+                        "name": "Alice",
+                        "text": "Hej",
+                    }
+                ]
+            }
+        )
+    )
+    seen: dict[str, object] = {}
+
+    def after(base):
+        seen["recorder"] = (base / "state/events/recorder").is_dir()
+        seen["channels"] = {
+            record["channel"]
+            for path in (base / "state/text").glob("*.jsonl")
+            for record in streams.read_day(path)
+        }
+
+    monkeypatch.setattr(sandbox, "call", fake_call([], after=after))
+    setup = interaction_setup()
+
+    result = sandbox.run_diarization(
+        setup, setups.manifest(setup, paths.roots()), paths.roots(), stored
+    )
+
+    assert result.outcome == "ok"
+    assert seen["recorder"] is True
+    assert seen["channels"] == {"mic"}
+
+
+def test_a_desktop_case_keeps_mic_and_sys_lines_and_writes_its_signals(
+    bench_root, monkeypatch
+):
+    stored = upsert_case(bench_root, meeting=True)
+    origin = clock.parse_iso(stored.start)
+    (cases.case_dir(paths.roots(), stored.id) / "lines.json").write_text(
+        json.dumps(
+            {
+                "lines": [
+                    {
+                        "id": "line-1",
+                        "start": stored.start,
+                        "end": clock.iso(origin + timedelta(seconds=10)),
+                        "channel": "sys",
+                        "name": "Alice",
+                        "text": "Hej",
+                    },
+                    {
+                        "id": "line-2",
+                        "start": clock.iso(origin + timedelta(seconds=10)),
+                        "end": clock.iso(origin + timedelta(seconds=20)),
+                        "channel": "mic",
+                        "name": "Owner",
+                        "text": "Hej själv",
+                    },
+                ]
+            }
+        )
+    )
+    seen: dict[str, Any] = {}
+
+    def after(base):
+        seen["recorder"] = (base / "state/events/recorder").is_dir()
+        seen["channels"] = {
+            record["channel"]
+            for path in (base / "state/text").glob("*.jsonl")
+            for record in streams.read_day(path)
+        }
+        signals = [
+            record
+            for path in (base / "state/events/signals").glob("*.jsonl")
+            for record in streams.read_day(path)
+        ]
+        seen["signals"] = [signal["kind"] for signal in signals]
+        seen["at"] = [signal.get("at") for signal in signals]
+
+    monkeypatch.setattr(sandbox, "call", fake_call([], after=after))
+    setup = interaction_setup()
+
+    sandbox.run_diarization(
+        setup, setups.manifest(setup, paths.roots()), paths.roots(), stored
+    )
+
+    assert seen["recorder"] is False
+    assert seen["channels"] == {"mic", "sys"}
+    assert sorted(seen["signals"]) == ["meeting-start", "speaking"]
+    # The signals moved to the synthetic time of the case, gaps intact.
+    moments = sorted(clock.parse_iso(value) for value in seen["at"] if value)
+    assert len(moments) == 2
+    assert moments[1] - moments[0] == timedelta(seconds=30)
+    assert moments[0].date() == clock.utc_now().date() - timedelta(days=1)
+
+
+def test_the_child_never_sees_the_cases_own_speech(bench_root, monkeypatch):
+    """Point 3: no self-harvest, even with `use_signal_samples`."""
+    stored = upsert_case(bench_root, meeting=True)
+    seen: dict[str, object] = {}
+
+    def before(base):
+        seen["text"] = list((base / "state/text").glob("*.jsonl"))
+        seen["signals"] = list((base / "state/events/signals").glob("*.jsonl"))
+        seen["voices"] = list((base / "state/voices").glob("*.jsonl"))
+
+    monkeypatch.setattr(sandbox, "call", fake_call([], before=before))
+    setup = interaction_setup(
+        diarization={
+            "settings": {"use_signal_samples": True},
+            "interactions": {},
+        }
+    )
+
+    result = sandbox.run_diarization(
+        setup, setups.manifest(setup, paths.roots()), paths.roots(), stored
+    )
+
+    assert result.outcome == "ok"
+    assert seen == {"text": [], "signals": [], "voices": []}

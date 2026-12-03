@@ -298,13 +298,14 @@ def _count(
             name = truth.get(line.id)
             if name is None:
                 continue
-            # A cluster id is local to its case.
             bucket.speaker.append(
                 score.SpeakerLine(
                     truth=name,
                     produced=line.name,
-                    cluster=f"{case.id}:{line.cluster or line.name}",
+                    cluster=line.cluster,
                     seconds=line.seconds,
+                    case=case.id,
+                    meeting=cases.case_is_meeting(roots, case),
                 )
             )
         if result.diarize_ms is not None and result.seconds:
@@ -374,7 +375,7 @@ def _row(bucket: Bucket, terms: list[str], known: set[str]) -> ReportRow:
         value = score.lost_rate(bucket.references, bucket.outputs)
         row.score = None if value is None else round(value * 100, 2)
     elif group.measure == "speaker_accuracy" and bucket.speaker:
-        value = score.speaker_accuracy(bucket.speaker)
+        value = score.speaker_accuracy(bucket.speaker, known)
         row.score = None if value is None else round(value * 100, 2)
     elif group.measure == "cluster_accuracy" and bucket.speaker:
         value = score.cluster_accuracy(bucket.speaker, known)

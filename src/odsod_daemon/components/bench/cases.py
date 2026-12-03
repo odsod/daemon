@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import random
 import re
 import shutil
@@ -468,6 +469,12 @@ def interaction_lines(
     ):
         if record.get("start") and record.get("end"):
             times[str(record.get("input"))] = (record["start"], record["end"])
+    channels: dict[str, str] = {}
+    for record in streams.read_days(
+        source.state / "text", candidate.start.date(), candidate.end.date()
+    ):
+        if record.get("channel"):
+            channels[str(record.get("input"))] = record["channel"]
     lines: list[dict[str, Any]] = []
     for line in parse_document(document.read_text(encoding="utf-8")):
         start, end = times.get(line.id, (None, None))
@@ -478,6 +485,7 @@ def interaction_lines(
                 "id": line.id,
                 "start": start,
                 "end": end,
+                "channel": channels.get(line.id, candidate.channel),
                 "name": line.name,
                 "text": line.text,
                 "cluster": line.cluster,
@@ -486,9 +494,17 @@ def interaction_lines(
     return lines
 
 
+STATE_KINDS = {"meeting-start", "speaking", "participants"}
+
+
 def interaction_signals(source: paths.Roots, candidate: Candidate) -> list[dict]:
-    """The browser's signals in the interaction's range (ADR-0014)."""
-    found = []
+    """The browser's signals in the interaction's range (ADR-0014).
+
+    A meeting that opened before the interaction still holds its state, so
+    the last such record before the start comes along too.
+    """
+    found: list[tuple[datetime, dict]] = []
+    held: dict[tuple[str, str], tuple[datetime, dict]] = {}
     for record in streams.read_days(
         source.state / "events/signals", candidate.start.date(), candidate.end.date()
     ):
@@ -497,8 +513,13 @@ def interaction_signals(source: paths.Roots, candidate: Candidate) -> list[dict]
         except KeyError, ValueError:
             continue
         if candidate.start <= moment <= candidate.end:
-            found.append(record)
-    return found
+            found.append((moment, record))
+        elif moment < candidate.start and record.get("kind") in STATE_KINDS:
+            key = (str(record.get("platform")), str(record.get("code")))
+            if key not in held or moment >= held[key][0]:
+                held[key] = (moment, record)
+    found += list(held.values())
+    return [record for _moment, record in sorted(found, key=lambda item: item[0])]
 
 
 def write_interaction_case(
@@ -515,6 +536,19 @@ def write_interaction_case(
     documents.write(
         directory / "reference_speakers.yaml",
         yaml.safe_dump(truth, allow_unicode=True, sort_keys=False),
+    )
+
+
+def case_is_meeting(roots: paths.Roots, case: BenchCase) -> bool:
+    """Whether the case's signals hold a meeting (ADR-0016 AC-4)."""
+    path = case_dir(roots, case.id) / "signals.json"
+    if not path.exists():
+        return False
+    value = json.loads(path.read_text(encoding="utf-8"))
+    signals = value.get("signals") if isinstance(value, dict) else value
+    return any(
+        isinstance(signal, dict) and signal.get("kind") == "meeting-start"
+        for signal in signals or []
     )
 
 
@@ -627,9 +661,26 @@ def reference_path(roots: paths.Roots, case: BenchCase) -> Path:
     return case_dir(roots, case.id) / _reference_name(case.kind)
 
 
+SPEAKERS = "reference_speakers.yaml"
+
+
 def reference_sha256(roots: paths.Roots, case: BenchCase) -> str | None:
+    """The hash of the reference an acceptance covers.
+
+    An interaction case has two references: the decisions and the true
+    speaker of each line, so both must stay as they were (benchmarking AC-10).
+    """
     path = reference_path(roots, case)
-    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+    if case.kind != "interaction":
+        return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+    digest = hashlib.sha256()
+    for name in (path.name, SPEAKERS):
+        found = case_dir(roots, case.id) / name
+        digest.update(name.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(found.read_bytes() if found.exists() else b"")
+        digest.update(b"\0")
+    return digest.hexdigest()
 
 
 def reference(roots: paths.Roots, case: BenchCase) -> str | None:
