@@ -1003,7 +1003,11 @@ def test_a_meeting_source_drafts_only_confident_browser_names(bench_root):
 # --- calibration hooks: masks, records, a setup's people and the cache ---
 
 
-def diarization_setup(mask: str = "none", people_file: str | None = None):
+def diarization_setup(
+    mask: str = "none",
+    people_file: str | None = None,
+    records_from: str | None = None,
+):
     return setups.Setup.model_validate(
         {
             "name": "diarization",
@@ -1012,6 +1016,7 @@ def diarization_setup(mask: str = "none", people_file: str | None = None):
             "diarization": {
                 "mask": mask,
                 "people_file": people_file,
+                "records_from": records_from,
                 "settings": {},
                 "interactions": {},
             },
@@ -1129,7 +1134,10 @@ def test_a_setup_people_file_stands_in_for_the_hosts(bench_root):
     base = sandbox_base(bench_root)
 
     sandbox._write_diarization_config(
-        base, roots, diarization_setup(people_file=str(people)), stored
+        base,
+        roots,
+        diarization_setup(people_file=str(people), records_from="s1"),
+        stored,
     )
 
     written = yaml.safe_load((base / "config/people.yaml").read_text())
@@ -1138,7 +1146,9 @@ def test_a_setup_people_file_stands_in_for_the_hosts(bench_root):
 
 def test_a_missing_setup_people_file_is_refused(bench_root):
     stored = upsert_case(bench_root)
-    setup = diarization_setup(people_file=str(bench_root / "missing.yaml"))
+    setup = diarization_setup(
+        people_file=str(bench_root / "missing.yaml"), records_from="s1"
+    )
 
     with pytest.raises(ValueError, match=r"people\.yaml not found"):
         sandbox._write_diarization_config(
@@ -1146,17 +1156,27 @@ def test_a_missing_setup_people_file_is_refused(bench_root):
         )
 
 
-def test_a_setup_people_file_reads_this_setups_saved_records(bench_root):
+def test_a_people_file_reads_the_records_of_its_records_from(bench_root):
     roots = paths.roots()
     stored = upsert_case(bench_root)
+    source = setups.Setup.model_validate(
+        {
+            "name": "s1",
+            "kind": "diarization",
+            "cases": ["interaction"],
+            "diarization": {"settings": {}, "interactions": {}},
+        }
+    )
+    config(bench_root, {"bench": {"setups": [source.model_dump(mode="json")]}})
     people = bench_root / "setup-people.yaml"
     people.write_text(
         "- name: Alice\n  voices:\n"
         f"    - host: {stored.host}\n      interaction: abc\n      cluster: c0\n"
         f"    - host: {stored.host}\n      interaction: other\n      cluster: c1\n"
     )
-    setup = diarization_setup(people_file=str(people))
-    fingerprint = setups.manifest(setup, roots).fingerprint
+    setup = diarization_setup(people_file=str(people), records_from="s1")
+    fingerprint = sandbox.records_fingerprint(roots, setup)
+    assert fingerprint == setups.manifest(source, roots).fingerprint
     other = stored.model_copy(update={"id": "int-other", "source_id": "other"})
     sandbox.save_case_record(roots, fingerprint, stored, {"outcome": "ok"})
     sandbox.save_case_record(
@@ -1171,6 +1191,40 @@ def test_a_setup_people_file_reads_this_setups_saved_records(bench_root):
         for record in streams.read_day(path)
     ]
     assert [record["input"] for record in copied] == ["other"]
+
+
+def test_a_people_file_needs_records_from():
+    with pytest.raises(ValueError, match="needs records_from"):
+        diarization_setup(people_file="/tmp/people.yaml")
+    assert diarization_setup(people_file="/tmp/people.yaml", records_from="s1")
+
+
+def test_an_unknown_records_from_is_refused(bench_root):
+    config(bench_root, {"bench": {"setups": []}})
+    stored = upsert_case(bench_root)
+    people = bench_root / "setup-people.yaml"
+    people.write_text(
+        "- name: Alice\n  voices:\n"
+        f"    - host: {stored.host}\n      interaction: other\n      cluster: c0\n"
+    )
+    setup = diarization_setup(people_file=str(people), records_from="nope")
+
+    with pytest.raises(ValueError, match="unknown setup"):
+        sandbox._write_diarization_config(
+            sandbox_base(bench_root), paths.roots(), setup, stored
+        )
+
+
+def test_records_from_reaches_the_fingerprint(bench_root):
+    roots = paths.roots()
+    first = setups.manifest(
+        diarization_setup(people_file="/tmp/p.yaml", records_from="s1"), roots
+    )
+    second = setups.manifest(
+        diarization_setup(people_file="/tmp/p.yaml", records_from="s2"), roots
+    )
+    assert first.fingerprint != second.fingerprint
+    assert first.settings["records_from"] == "s1"
 
 
 def test_masked_lines_score_in_their_own_rows(bench_root):

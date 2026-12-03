@@ -150,3 +150,91 @@ def test_the_filtered_people_file_keeps_the_other_references(temp_root):
     ]
     kept = sandbox.people_without_case(entries, case)
     assert [voice.interaction for voice in kept[0].voices] == ["other"]
+
+
+def test_a_fresh_setup_reads_the_records_of_its_records_from(temp_root, monkeypatch):
+    """Stage 2 references what Stage 1 clustered, on its first run."""
+    for name in ("state", "run", "config"):
+        (temp_root / name).mkdir(parents=True, exist_ok=True)
+    roots = paths.roots()
+    now = clock.utc_now()
+    case = BenchCase(
+        id="int-abc",
+        kind="interaction",
+        host=HOST,
+        start=clock.iso(now - timedelta(hours=2)),
+        end=clock.iso(now - timedelta(hours=2) + timedelta(seconds=20)),
+        source_id="abc",
+        created=clock.iso(),
+    )
+    source = setups.Setup.model_validate({**SETUP, "name": "s1"})
+    (roots.config_file).write_text(
+        json.dumps(
+            {
+                "common": {
+                    "host": HOST,
+                    "inference": {
+                        "whisper_url": "http://localhost:8178/v1/audio/transcriptions",
+                        "llama_url": "http://localhost:8179/v1/chat/completions",
+                    },
+                },
+                "interactions": {"owner_name": "Owner"},
+                "diarization": {"enabled": True},
+                "bench": {"setups": [source.model_dump(mode="json")]},
+            }
+        )
+    )
+    other = case.model_copy(update={"id": "int-other", "source_id": "other"})
+    sandbox.save_case_record(
+        roots,
+        setups.manifest(source, roots).fingerprint,
+        other,
+        {
+            "outcome": "ok",
+            "channel": "sys",
+            "start": clock.iso(now),
+            "end": clock.iso(now),
+            "clusters": {
+                "c0": {
+                    "label": "Alice",
+                    "duration_s": 10.0,
+                    "embedding_b64": voices.encode(np.array([1.0, 0.0])),
+                }
+            },
+            "embedding_setup": models.embedding_id(DiarizationConfig()),
+        },
+    )
+    people_file = temp_root / "people.yaml"
+    people_file.write_text(
+        "- name: Alice\n  voices:\n"
+        f"    - host: {HOST}\n      interaction: other\n      cluster: c0\n"
+    )
+    setup = setups.Setup.model_validate(
+        {
+            **SETUP,
+            "diarization": {
+                "settings": {},
+                "interactions": {},
+                "people_file": str(people_file),
+                # The first run of a Stage 2 setup has no records of its own.
+                "records_from": "s1",
+            },
+        }
+    )
+
+    base = temp_root / "sandbox"
+    for name in ("state", "run", "config"):
+        (base / name).mkdir(parents=True)
+    sandbox._write_diarization_config(base, roots, setup, case)
+
+    copied = streams.read_day(next((base / "state/diarization").glob("*.jsonl")))
+    assert [record["input"] for record in copied] == ["other"]
+    monkeypatch.setenv("ODSOD_DAEMON_ROOT", str(base))
+    prints, references = voices.voiceprints(
+        DiarizationConfig(),
+        people.current(),
+        host=HOST,
+        interaction=case.source_id,
+    )
+    assert prints["Alice"].source == "vault"
+    assert references == {}

@@ -26,7 +26,7 @@ from odsod_daemon.components.bench.contract import (
     SetupManifest,
 )
 from odsod_daemon.components.diarization.contract import Person
-from odsod_daemon.lib import audio, clock, documents, glossary, paths, streams
+from odsod_daemon.lib import audio, clock, config, documents, glossary, paths, streams
 
 GAP_S = 5
 """Synthetic seconds between two cases (ADR-0019)."""
@@ -78,6 +78,29 @@ def diarize_cache(roots: paths.Roots) -> Path:
 def records_cache(roots: paths.Roots, fingerprint: str) -> Path:
     """Where a setup's case records wait for a `people.yaml` reference."""
     return cache_root(roots) / "records" / fingerprint
+
+
+def configured_setup(roots: paths.Roots, name: str) -> setups.Setup:
+    """The bench setup that a `records_from` names."""
+    section = config.section("bench", setups.Bench, roots=roots)
+    try:
+        return section.setup(name)
+    except KeyError as error:
+        raise ValueError(error.args[0]) from error
+
+
+def records_fingerprint(roots: paths.Roots, setup: setups.Setup) -> str:
+    """The fingerprint whose record cache a `people_file` reads.
+
+    A reference names a cluster of the setup that clustered the audio, so a
+    later setup reads another setup's records; a replay learns as it goes and
+    reads its own.
+    """
+    chosen = setup.diarization
+    if chosen is not None and chosen.records_from is not None:
+        other = configured_setup(roots, chosen.records_from)
+        return setups.manifest(other, roots).fingerprint
+    return setups.manifest(setup, roots).fingerprint
 
 
 def call(
@@ -547,8 +570,8 @@ def _copy_cached_records(
     case: BenchCase,
     wanted: set[str],
 ) -> None:
-    """The setup's saved records of the earlier cases, minus the case's own."""
-    directory = records_cache(roots, setups.manifest(setup, roots).fingerprint)
+    """The saved records of the earlier cases, minus the case's own."""
+    directory = records_cache(roots, records_fingerprint(roots, setup))
     if not directory.is_dir():
         return
     hosts = {item.id: item.host for item in bench_cases.load_cases(roots)}
