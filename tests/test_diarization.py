@@ -221,6 +221,7 @@ def test_a_desktop_sys_line_follows_the_precedence(tmp_path, monkeypatch):
     signals = tmp_path / "signals"
     start = seed(signals, precedence="signals_first")
     meeting(signals, start)
+    owner_voice(signals, "Bob", [0.0, 1.0])
     plan(
         signals,
         ident(start),
@@ -230,11 +231,12 @@ def test_a_desktop_sys_line_follows_the_precedence(tmp_path, monkeypatch):
     document = run_pass(signals, monkeypatch)
     # The browser's name wins; the cluster is still in the front matter.
     assert document.count("**Alice:**") == 4
-    assert "**Speaker 1:**" not in document
+    assert "**Bob:**" not in document
 
     prints = tmp_path / "prints"
     start = seed(prints, precedence="voiceprint_first")
     meeting(prints, start)
+    owner_voice(prints, "Bob", [0.0, 1.0])
     plan(
         prints,
         ident(start),
@@ -242,8 +244,12 @@ def test_a_desktop_sys_line_follows_the_precedence(tmp_path, monkeypatch):
         [[0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]],
     )
     document = run_pass(prints, monkeypatch)
-    assert document.count("**Speaker 1:**") == 4
+    # The print names the voice, so the browser's name does not.
+    assert document.count("**Bob:**") == 4
     assert "**Alice:**" not in document
+    meta = parse_front_matter(document)
+    assert meta.diarization is not None
+    assert meta.diarization["c0"].source == "owner"
 
 
 def test_a_failing_child_publishes_with_fallbacks_and_a_warning(tmp_path, monkeypatch):

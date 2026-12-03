@@ -88,11 +88,11 @@ class InteractionDocument(BaseModel):
     participants: list[str] = []
     # The matched calendar event (ADR-0025), or null.
     calendar: CalendarMatch | None = None
-    # One entry per diarization cluster (ADR-0028), or absent.
-    diarization: dict[str, ClusterMatch] | None = None
     # The meeting title when it says something, else the calendar title; null
     # when neither. The brain vault agent writes its own title and summary.
     title: str | None = None
+    # One entry per diarization cluster (ADR-0028), or absent.
+    diarization: dict[str, ClusterMatch] | None = None
 
 
 # Public names used by readers in other subsystems.

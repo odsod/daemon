@@ -8,11 +8,14 @@ the record and the document reuses it instead of diarizing twice.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import os
+import signal
 from datetime import date, timedelta
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from odsod_daemon.components.diarization.contract import DiarizationRecord
 from odsod_daemon.components.interactions.boundaries import Boundary
@@ -35,8 +38,8 @@ class Settings(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     enabled: bool = False
-    timeout_s: float | None = None
-    max_attempts: int = 2
+    timeout_s: float | None = Field(default=None, gt=0)
+    max_attempts: int = Field(default=2, ge=1)
 
 
 def load(roots: paths.Roots | None = None) -> Settings:
@@ -122,6 +125,8 @@ async def child(argv: list[str], timeout_s: float | None) -> str | None:
             *_child_argv(argv),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            # A session of its own, so the whole tree dies with it.
+            start_new_session=True,
         )
     except (OSError, ValueError) as error:
         return f"cannot start {argv[0]}: {error}"
@@ -129,13 +134,23 @@ async def child(argv: list[str], timeout_s: float | None) -> str | None:
         async with clock.timeout(limit):
             _, stderr = await process.communicate()
     except TimeoutError:
-        process.kill()
-        await process.wait()
+        await _kill(process)
         return f"timed out after {limit:.0f} s"
+    except BaseException:
+        # Shutdown or a cancel: a CPU-bound child must not outlive us.
+        await _kill(process)
+        raise
     if process.returncode == 0:
         return None
     lines = stderr.decode(errors="replace").strip().splitlines()
     return lines[-1] if lines else f"exit {process.returncode}"
+
+
+async def _kill(process: asyncio.subprocess.Process) -> None:
+    """Kill the child's process group and reap it."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGKILL)
+    await process.wait()
 
 
 async def ensure(

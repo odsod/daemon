@@ -1,19 +1,21 @@
 """Diarized documents: front matter, comments, participants and pass order."""
 
+import asyncio
 import json
+import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from odsod_daemon.components.diarization.contract import ClusterInfo, Segment
-from odsod_daemon.components.interactions import diarize, service
+from odsod_daemon.components.interactions import batch, diarize, service
 from odsod_daemon.components.interactions.batch import process, records
-from odsod_daemon.components.interactions.boundaries import detect
+from odsod_daemon.components.interactions.boundaries import Boundary, detect
 from odsod_daemon.components.interactions.config import InteractionsConfig
 from odsod_daemon.components.interactions.contract import parse_front_matter
 from odsod_daemon.components.interactions.render import metadata, render
 from odsod_daemon.components.interactions.speakers import Voices, name
-from odsod_daemon.lib import clock, paths
+from odsod_daemon.lib import clock, healthfile, paths
 
 NOW = datetime(2026, 12, 3, 10, tzinfo=UTC)
 C = InteractionsConfig()
@@ -275,3 +277,258 @@ async def test_an_existing_record_is_reused_without_a_child(worker, monkeypatch)
     assert worker.step()
     assert worker.take_diarize_task() is None
     assert "**Alice:**" in documents(worker)[0].read_text()
+
+
+# --- point 3: a bad own document fails the interaction, not the service ---
+
+
+async def test_corrupt_front_matter_fails_the_interaction(worker, monkeypatch):
+    worker.diarize = diarize.Settings(enabled=True)
+
+    def boom(*args, **kwargs):
+        raise ValueError("bad front matter\nhere")
+
+    monkeypatch.setattr(batch, "document_of", boom)
+    assert worker.step()  # no traceback, a failed record instead
+    record = records(worker.roots.state / "interactions")[0]
+    assert record["outcome"] == "failed"
+    assert record["error"] == "bad front matter here"
+
+
+# --- point 4b: shutdown cancels the child task ---
+
+
+async def test_shutdown_cancels_the_diarization_task(monkeypatch):
+    began = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def child():
+        began.set()
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    class FakeView:
+        def refresh(self):
+            pass
+
+        async def close(self):
+            pass
+
+    class FakeWorker:
+        def __init__(self, settings, roots):
+            self.view = FakeView()
+            self.diarize_task = asyncio.create_task(child())
+
+        def take_diarize_task(self):
+            task, self.diarize_task = self.diarize_task, None
+            return task
+
+        def step(self):
+            return False
+
+    monkeypatch.setattr(service, "Worker", FakeWorker)
+    runner = asyncio.create_task(service.run(InteractionsConfig()))
+    await began.wait()
+    runner.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await runner
+    assert cancelled.is_set()
+
+
+# --- point 6: the child lock belongs to one event loop ---
+
+
+def test_the_child_lock_is_per_loop():
+    async def grab():
+        return service.diarize_lock()
+
+    first = asyncio.run(grab())
+    second = asyncio.run(grab())
+    assert first is not second
+
+
+# --- point 5: a failed record does not erase the child's message ---
+
+
+async def test_a_failed_record_keeps_the_childs_own_message(worker, monkeypatch):
+    async def ensure(boundary, roots, host, settings, config, *, semaphore, health):
+        diarize.failed(boundary, "no models", health)
+        return None
+
+    monkeypatch.setattr(diarize, "ensure", ensure)
+    assert worker.step()
+    await worker.take_diarize_task()
+    assert worker.step()
+
+    faults = json.loads((worker.roots.run / "health/pipeline.json").read_text())[
+        "faults"
+    ]
+    assert [fault["code"] for fault in faults] == ["diarization-unavailable"]
+    assert faults[0]["message"].endswith("failed: no models")
+
+
+async def test_a_stale_failed_record_reports_its_own_error(worker, monkeypatch):
+    monkeypatch.setattr(
+        diarize,
+        "existing",
+        lambda *args, **kwargs: diarize.DiarizationRecord(
+            ts=clock.iso(),
+            input="line-0",
+            outcome="failed",
+            channel="sys",
+            start=clock.iso(),
+            end=clock.iso(),
+            error="the model files are gone",
+        ),
+    )
+    assert worker.step()
+    faults = json.loads((worker.roots.run / "health/pipeline.json").read_text())[
+        "faults"
+    ]
+    assert faults[0]["message"].endswith("failed: the model files are gone")
+
+
+# --- point 7: the child seam ---
+
+
+@pytest.mark.looptime(False)
+async def test_a_timed_out_child_is_killed_with_its_group(tmp_path):
+    marker = tmp_path / "pid"
+    argv = ["/bin/sh", "-c", f"echo $$ > {marker}; sleep 30"]
+
+    error = await diarize.child(argv, 0.3)
+
+    assert error is not None and "timed out" in error
+    pid = int(marker.read_text())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+async def test_one_child_at_a_time(monkeypatch):
+    running = []
+    seen = []
+
+    async def slow(argv, timeout):
+        running.append(1)
+        seen.append(len(running))
+        await asyncio.sleep(0.01)
+        running.pop()
+        return "boom"
+
+    monkeypatch.setattr(diarize, "child", slow)
+    monkeypatch.setattr(diarize, "existing", lambda *args, **kwargs: None)
+    settings = diarize.Settings(enabled=True, max_attempts=1)
+    record = diarize.DiarizationRecord(
+        ts=clock.iso(),
+        input="i",
+        outcome="empty",
+        channel="sys",
+        start=clock.iso(),
+        end=clock.iso(),
+    )
+    health = healthfile.HealthFile(
+        paths.roots().run / "health/pipeline.json", "pipeline"
+    )
+    boundary = Boundary(
+        id="i", start=NOW, end=NOW, meeting=None, end_cause=None, inputs=[]
+    )
+    lock = service.diarize_lock()
+
+    async def one():
+        return await diarize.ensure(
+            boundary,
+            paths.roots(),
+            "test-host",
+            settings,
+            C,
+            semaphore=lock,
+            health=health,
+        )
+
+    monkeypatch.setattr(diarize, "existing", lambda *args, **kwargs: record)
+    await asyncio.gather(one(), one())
+    assert seen == [1, 1]
+
+
+async def test_the_warning_clears_on_the_next_good_run(monkeypatch):
+    settings = diarize.Settings(enabled=True, max_attempts=1)
+    health = healthfile.HealthFile(
+        paths.roots().run / "health/pipeline.json", "pipeline"
+    )
+    boundary = Boundary(
+        id="i", start=NOW, end=NOW, meeting=None, end_cause=None, inputs=[]
+    )
+    record = diarize.DiarizationRecord(
+        ts=clock.iso(),
+        input="i",
+        outcome="ok",
+        channel="sys",
+        start=clock.iso(),
+        end=clock.iso(),
+    )
+
+    async def boom(argv, timeout):
+        return "no models"
+
+    monkeypatch.setattr(diarize, "child", boom)
+    monkeypatch.setattr(diarize, "existing", lambda *args, **kwargs: None)
+    assert (
+        await diarize.ensure(
+            boundary,
+            paths.roots(),
+            "test-host",
+            settings,
+            C,
+            semaphore=asyncio.Semaphore(1),
+            health=health,
+        )
+        is None
+    )
+    assert [fault.code for fault in health.faults] == [diarize.CODE]
+
+    async def fine(argv, timeout):
+        return None
+
+    monkeypatch.setattr(diarize, "child", fine)
+    monkeypatch.setattr(diarize, "existing", lambda *args, **kwargs: record)
+    result = await diarize.ensure(
+        boundary,
+        paths.roots(),
+        "test-host",
+        settings,
+        C,
+        semaphore=asyncio.Semaphore(1),
+        health=health,
+    )
+    assert result is not None and result.outcome == "ok"
+    assert health.faults == []
+
+
+async def test_a_skipped_interaction_starts_no_child(worker, monkeypatch):
+    worker.view.data["utterances/ambient"] = worker.view.data["utterances/ambient"][:1]
+    worker.view.data["text"] = worker.view.data["text"][:1]
+
+    async def boom(*args, **kwargs):
+        raise AssertionError("a skipped interaction needs no child")
+
+    monkeypatch.setattr(diarize, "existing", boom)
+    monkeypatch.setattr(diarize, "ensure", boom)
+    assert worker.step()
+    assert worker.take_diarize_task() is None
+    assert records(worker.roots.state / "interactions")[0]["outcome"] == "skipped"
+
+
+async def test_diarization_off_leaves_the_document_as_it_was(worker):
+    worker.diarize = diarize.Settings(enabled=False)
+    assert worker.step()
+    assert worker.take_diarize_task() is None
+
+    document = documents(worker)[0].read_text()
+    assert "diarization" not in document
+    assert "spk:" not in document
+    assert "<!-- id:line-0 -->" in document
+    assert parse_front_matter(document).diarization is None
+    assert records(worker.roots.state / "interactions")[0]["outcome"] == "ok"
