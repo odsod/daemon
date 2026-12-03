@@ -72,6 +72,19 @@ def test_cutter_minimum_and_pads(speech_ms, expected):
         assert cuts[0].end == pytest.approx(0.55)
 
 
+@pytest.mark.parametrize("pause_s,expected", [(1.0, 1), (2.0, 2)])
+def test_default_cut_waits_out_a_breath(pause_s, expected):
+    """ADR-0012: a pause under 1.5 s keeps one utterance, so whisper gets context."""
+    cutter = Cutter(Settings())
+    cuts = []
+    steps = int((4 + pause_s + 4) * 100)
+    for i in range(steps):
+        t = i / 100
+        speaking = t < 2 or 2 + pause_s <= t < 4 + pause_s
+        cuts += cutter.feed(t, t + 0.01, 0.9 if speaking else 0)
+    assert len(cuts) == expected
+
+
 def test_forced_cut_and_boundary():
     cutter = Cutter(Settings(max_s=1, min_speech_ms=0, pad_start_ms=0))
     cuts = []
