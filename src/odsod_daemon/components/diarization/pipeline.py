@@ -214,9 +214,13 @@ def run(
     typed = cast(Channel, channel)
     roots = roots_for(host)
     began = clock.monotonic()
-    setup = models.setup_id(settings)
-    embedding = models.embedding_id(settings)
+    # An unpinned model key raises here, so the fingerprints stay inside the
+    # guard and the failed record simply has none.
+    setup: str | None = None
+    embedding: str | None = None
     try:
+        setup = models.setup_id(settings)
+        embedding = models.embedding_id(settings)
         diarizer = diarizer or build_engine(settings)
     except (models.SetupError, engine.EngineUnavailable) as error:
         log.warning("diarization unavailable: %s", error)
@@ -333,8 +337,8 @@ def _names(
 
 def _append(
     roots: paths.Roots,
-    setup: str,
-    embedding: str,
+    setup: str | None,
+    embedding: str | None,
     *,
     interaction: str,
     channel: Channel,

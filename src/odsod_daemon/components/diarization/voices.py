@@ -300,28 +300,38 @@ def _reference(
     if by_interaction is None:
         by_interaction = index[reference.host] = _ok_records(root)
     records = by_interaction.get(reference.interaction, [])
+    if not records:
+        log.warning(
+            "diarization: %s %s: no diarization record",
+            reference.host,
+            reference.interaction,
+        )
+        return None
     # A later re-run of an interaction leaves an older record behind; the one
     # of this embedding model wins.
-    for record in reversed(records):
-        if record.get("embedding_setup") != embedding:
-            continue
-        cluster = (record.get("clusters") or {}).get(reference.cluster) or {}
-        if not cluster.get("embedding_b64"):
-            continue
-        return decode(cluster["embedding_b64"])
-    if records:
+    matching = [
+        record
+        for record in reversed(records)
+        if record.get("embedding_setup") == embedding
+    ]
+    if not matching:
         log.warning(
             "diarization: %s %s %s: embedding model changed; skipping the reference",
             reference.host,
             reference.interaction,
             reference.cluster,
         )
-    else:
-        log.warning(
-            "diarization: %s %s: no diarization record",
-            reference.host,
-            reference.interaction,
-        )
+        return None
+    for record in matching:
+        cluster = (record.get("clusters") or {}).get(reference.cluster) or {}
+        if cluster.get("embedding_b64"):
+            return decode(cluster["embedding_b64"])
+    log.warning(
+        "diarization: %s %s: no centroid for cluster %s",
+        reference.host,
+        reference.interaction,
+        reference.cluster,
+    )
     return None
 
 
