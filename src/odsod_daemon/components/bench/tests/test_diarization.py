@@ -26,6 +26,8 @@ from odsod_daemon.components.bench.tests.conftest import (
 )
 from odsod_daemon.lib import clock, documents, paths, streams
 
+DATA_AUDIO = Path(__file__).parents[5] / "tests/testdata/audio"
+
 BENCH = {
     "cases": {
         "ambient_per_language": 0,
@@ -165,6 +167,65 @@ def test_a_desktop_case_keeps_both_channels_and_diarizes_sys(bench_root):
     assert sandbox.diarized_channel(directory) == "sys"
 
 
+def test_an_interaction_case_comes_from_a_recorder_host_root(bench_root):
+    """A recorder root is a satellite host root with `events/recorder`."""
+    import wave
+
+    config(bench_root, {"bench": BENCH, "interactions": OWNER})
+    satellite = bench_root / "state/hosts/rec-vt"
+    (satellite / "events/recorder").mkdir(parents=True)
+    start = clock.utc_now().replace(microsecond=0) - timedelta(hours=2)
+    assert start.microsecond == 0
+    with wave.open(str(DATA_AUDIO / "sv-udhr-article1.wav")) as handle:
+        pcm = handle.readframes(handle.getnframes())
+    # A host root holds audio/, events/, text/ itself.
+    sandbox.write_pcm(satellite, "mic", start, pcm)
+    end = start + timedelta(seconds=len(pcm) / 32000)
+    ident = sandbox.interaction_id(start)
+    streams.append(
+        streams.day_path(satellite / "interactions", start.date()),
+        {
+            "ts": clock.iso(end),
+            "kind": "interaction",
+            "id": ident,
+            "start": clock.iso(start),
+            "end": clock.iso(end),
+            "outcome": "ok",
+            "document": "doc.md",
+        },
+    )
+    (satellite / "documents/interactions").mkdir(parents=True)
+    (satellite / "documents/interactions/doc.md").write_text(DOCUMENT)
+    for line in LINES:
+        at = start + timedelta(seconds=line["start"])
+        streams.append(
+            streams.day_path(satellite / "text", at.date()),
+            {
+                "ts": clock.iso(at),
+                "kind": "text",
+                "input": line["id"],
+                "outcome": "ok",
+                "channel": "mic",
+                "start": clock.iso(at),
+                "end": clock.iso(at + timedelta(seconds=10)),
+                "text": line["text"],
+            },
+        )
+
+    written = cases.top_up(
+        paths.roots(), setups.CaseTargets.model_validate(BENCH["cases"]), seed=3
+    )
+
+    assert written == [f"int-{ident}"]
+    stored = next(
+        item for item in cases.load_cases(paths.roots()) if item.id == written[0]
+    )
+    assert stored.host == "rec-vt"
+    directory = cases.case_dir(paths.roots(), stored.id)
+    assert (directory / "mic.wav").exists()
+    assert not (directory / "sys.wav").exists()
+
+
 def test_an_interaction_case_saves_lines_signals_and_the_draft_truth(bench_root):
     config(bench_root, {"bench": BENCH, "interactions": OWNER})
     add_interaction_case(bench_root)
@@ -196,6 +257,44 @@ def test_an_interaction_case_saves_lines_signals_and_the_draft_truth(bench_root)
         "line-1": "Alice",
         "line-2": "Speaker 1",
     }
+
+
+def test_a_meeting_that_ends_after_the_range_still_closes_it(bench_root):
+    """The first signal after the case is the one that ends its state."""
+    config(bench_root, {"bench": BENCH, "interactions": OWNER})
+    start = clock.utc_now().replace(microsecond=0) - timedelta(hours=2)
+    signals = bench_root / "state/events/signals"
+    for record in (
+        {
+            "ts": clock.iso(start - timedelta(seconds=30)),
+            "at": clock.iso(start - timedelta(seconds=30)),
+            "kind": "meeting-start",
+            "platform": "meet",
+            "code": "abc",
+        },
+        {
+            "ts": clock.iso(start + timedelta(seconds=120)),
+            "at": clock.iso(start + timedelta(seconds=120)),
+            "kind": "meeting-end",
+            "platform": "meet",
+            "code": "abc",
+        },
+    ):
+        streams.append(streams.day_path(signals, start.date()), record)
+    candidate = cases.Candidate(
+        kind="interaction",
+        source_id="abc",
+        start=start,
+        end=start + timedelta(seconds=20),
+        channel=None,
+        language=None,
+        text="doc.md",
+        raw=False,
+        live=cases.Live(),
+        ts=clock.iso(),
+    )
+    found = cases.interaction_signals(paths.roots(), candidate)
+    assert [record["kind"] for record in found] == ["meeting-start", "meeting-end"]
 
 
 def test_parse_document_reads_ids_clusters_and_names():

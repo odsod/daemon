@@ -117,8 +117,11 @@ class Candidate:
     raw: bool
     live: Live
     ts: str
-    # An interaction case: the channels of its host root (ADR-0028).
+    # An interaction case: the channels, the host root and the host name of
+    # the root it came from (ADR-0028, ADR-0024).
     channels: tuple[str, ...] = ("mic", "sys")
+    host: str | None = None
+    source: paths.Roots | None = None
 
 
 def case_root(roots: paths.Roots) -> Path:
@@ -244,37 +247,57 @@ def _text_record(roots: paths.Roots, source_id: str) -> dict | None:
     return found
 
 
+def host_roots(roots: paths.Roots) -> list[tuple[str, paths.Roots]]:
+    """This root with its host name, then every satellite host root."""
+    common = setups.host_section(roots, "common")
+    found = [(str(common.get("host") or "unknown"), roots)]
+    for name in paths.satellites(state=roots.state):
+        state = roots.state / paths.HOSTS / name
+        found.append(
+            (name, paths.Roots(state=state, run=state / "run", config=roots.config))
+        )
+    return found
+
+
 def _interaction_candidates(
     roots: paths.Roots, targets: setups.CaseTargets
 ) -> list[Candidate]:
     now = clock.utc_now()
     start = now - timedelta(days=14)
-    records = streams.read_days(roots.state / "interactions", start.date(), now.date())
     picked: list[Candidate] = []
-    for record in records:
-        if record.get("outcome") != "ok":
-            continue
-        begin, end = clock.parse_iso(record["start"]), clock.parse_iso(record["end"])
-        if (end - begin).total_seconds() > targets.max_interaction_min * 60:
-            continue
-        channels = audio.channels(roots.state)
-        if not all(available(roots, name, begin, end) for name in channels):
-            continue
-        picked.append(
-            Candidate(
-                kind="interaction",
-                source_id=record["id"],
-                start=begin,
-                end=end,
-                channel=None,
-                language=None,
-                text=record.get("document"),
-                raw=False,
-                live=Live(),
-                ts=record["ts"],
-                channels=channels,
-            )
+    for host, source in host_roots(roots):
+        records = streams.read_days(
+            source.state / "interactions", start.date(), now.date()
         )
+        for record in records:
+            if record.get("outcome") != "ok":
+                continue
+            begin, end = (
+                clock.parse_iso(record["start"]),
+                clock.parse_iso(record["end"]),
+            )
+            if (end - begin).total_seconds() > targets.max_interaction_min * 60:
+                continue
+            channels = audio.channels(source.state)
+            if not all(available(source, name, begin, end) for name in channels):
+                continue
+            picked.append(
+                Candidate(
+                    kind="interaction",
+                    source_id=record["id"],
+                    start=begin,
+                    end=end,
+                    channel=None,
+                    language=None,
+                    text=record.get("document"),
+                    raw=False,
+                    live=Live(),
+                    ts=record["ts"],
+                    channels=channels,
+                    host=host,
+                    source=source,
+                )
+            )
     return picked
 
 
@@ -305,7 +328,8 @@ def pick(
 ) -> list[Candidate]:
     """Draw up to each stratum target, at most ``max_per_hour`` per UTC hour."""
     existing = load_cases(roots)
-    known = {case.source_id for case in existing}
+    # Two hosts can hold an interaction with the same start time.
+    known = {(case.host, case.source_id) for case in existing}
     counts: Counter[tuple[str, ...]] = Counter(_stratum(case) for case in existing)
     hours: dict[tuple[str, ...], Counter[str]] = defaultdict(Counter)
     for case in existing:
@@ -313,7 +337,7 @@ def pick(
 
     grouped: dict[tuple[str, ...], list[Candidate]] = defaultdict(list)
     for candidate in candidates:
-        if candidate.source_id in known:
+        if (candidate.host or "", candidate.source_id) in known:
             continue
         grouped[
             ("ambient", str(candidate.channel), str(candidate.language))
@@ -501,10 +525,13 @@ def interaction_signals(source: paths.Roots, candidate: Candidate) -> list[dict]
     """The browser's signals in the interaction's range (ADR-0014).
 
     A meeting that opened before the interaction still holds its state, so
-    the last such record before the start comes along too.
+    the last such record before the start comes along too; and the first
+    record after the end is what closes it, so an interaction that stops
+    before its meeting ends still has that end.
     """
     found: list[tuple[datetime, dict]] = []
     held: dict[tuple[str, str], tuple[datetime, dict]] = {}
+    after: dict[tuple[str, str], tuple[datetime, dict]] = {}
     for record in streams.read_days(
         source.state / "events/signals", candidate.start.date(), candidate.end.date()
     ):
@@ -518,7 +545,12 @@ def interaction_signals(source: paths.Roots, candidate: Candidate) -> list[dict]
             key = (str(record.get("platform")), str(record.get("code")))
             if key not in held or moment >= held[key][0]:
                 held[key] = (moment, record)
+        elif moment > candidate.end:
+            key = (str(record.get("platform")), str(record.get("code")))
+            if key not in after or moment < after[key][0]:
+                after[key] = (moment, record)
     found += list(held.values())
+    found += list(after.values())
     return [record for _moment, record in sorted(found, key=lambda item: item[0])]
 
 
@@ -631,7 +663,10 @@ def top_up(
         }
     )
     picks = pick(roots, candidates(roots, adjusted), adjusted, seed=seed)
-    return [write_case(roots, candidate).name for candidate in picks]
+    return [
+        write_case(roots, candidate, source=candidate.source, host=candidate.host).name
+        for candidate in picks
+    ]
 
 
 def load_cases(roots: paths.Roots) -> list[BenchCase]:
