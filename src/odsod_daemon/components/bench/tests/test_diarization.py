@@ -990,3 +990,43 @@ def test_a_meeting_source_drafts_only_confident_browser_names(bench_root):
         paths.roots(), [cases.Source(source_id=ident, kind="interaction")]
     )
     assert again == ([], [cases.Skip(ident, "already-a-case")])
+
+
+def test_a_meeting_end_soon_after_the_case_comes_along(bench_root):
+    """A `speaking` change before the meeting-end must not hide it."""
+    config(bench_root, {"bench": BENCH, "interactions": OWNER})
+    start = clock.utc_now().replace(microsecond=0) - timedelta(hours=2)
+    end = start + timedelta(seconds=20)
+    signals = bench_root / "state/events/signals"
+    for kind, moment in (
+        ("speaking", end + timedelta(seconds=1)),
+        ("meeting-end", end + timedelta(seconds=3)),
+        ("meeting-start", end + timedelta(seconds=60)),
+    ):
+        streams.append(
+            streams.day_path(signals, moment.date()),
+            {
+                "ts": clock.iso(moment),
+                "at": clock.iso(moment),
+                "kind": kind,
+                "platform": "meet",
+                "code": "abc",
+                "names": [],
+            },
+        )
+    candidate = cases.Candidate(
+        kind="interaction",
+        source_id="abc",
+        start=start,
+        end=end,
+        channel=None,
+        language=None,
+        text="doc.md",
+        raw=False,
+        live=cases.Live(),
+        ts=clock.iso(),
+    )
+
+    found = cases.interaction_signals(paths.roots(), candidate)
+
+    assert [record["kind"] for record in found] == ["speaking", "meeting-end"]
