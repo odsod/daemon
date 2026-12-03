@@ -33,7 +33,7 @@ from odsod_daemon.components.diarization.tests.helpers import (
     write_people,
     write_record,
 )
-from odsod_daemon.lib import clock, streams
+from odsod_daemon.lib import clock, paths, streams
 
 INTERACTION = "20261203T090000.000Z"
 SETUP = models.setup_id(DiarizationConfig())
@@ -651,3 +651,68 @@ def test_forget_removes_the_samples_of_one_name(root):
     assert voices.forget("Oscar") == 2
     assert voices.voice_samples() == []
     assert voices.forget("Oscar") == 0
+
+
+def test_a_cached_analysis_skips_the_clustering(root, monkeypatch, tmp_path):
+    """The owner bench saves one setup's clustering for the next setups."""
+    monkeypatch.setenv(paths.DIARIZE_CACHE, str(tmp_path / "cache"))
+    write_audio(root, "mic", START, tone(10))
+    first = run(root, FakeDiarizer([[(0.0, 10.0, 0)]], [[1.0, 0.0]]), seconds=10)
+
+    assert first.outcome == "ok" and first.ms is not None
+    assert len(list((tmp_path / "cache" / SETUP).glob("*.json"))) == 1
+
+    again = FakeDiarizer()
+    second = run(root, again, seconds=10)
+
+    assert again.chunks == []
+    assert second.ms == first.ms
+    assert [(s.start_s, s.end_s, s.cluster) for s in second.segments] == [
+        (0.0, 10.0, "c0")
+    ]
+    print_ = voices.decode(second.clusters["c0"].embedding_b64 or "")
+    assert np.allclose(print_, [1.0, 0.0])
+
+
+def test_a_cached_analysis_is_named_again(root, monkeypatch, tmp_path):
+    """Names still come from this run's people, voices and settings."""
+    monkeypatch.setenv(paths.DIARIZE_CACHE, str(tmp_path / "cache"))
+    write_audio(root, "mic", START, tone(10))
+    run(root, FakeDiarizer([[(0.0, 10.0, 0)]], [[1.0, 0.0]]), seconds=10)
+    seed_diarization(
+        root,
+        clusters={
+            "c0": {
+                "label": "Alice Example",
+                "duration_s": 12.0,
+                "embedding_b64": voices.encode(np.array([1.0, 0.0])),
+            }
+        },
+    )
+    write_people(root, "Alice Example")
+
+    record = run(root, FakeDiarizer(), seconds=10)
+
+    assert record.clusters["c0"].name == "Alice Example"
+    assert record.clusters["c0"].source == "vault"
+
+
+def test_other_audio_misses_the_analysis_cache(root, monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.DIARIZE_CACHE, str(tmp_path / "cache"))
+    write_audio(root, "mic", START, tone(10))
+    run(root, FakeDiarizer([[(0.0, 10.0, 0)]], [[1.0, 0.0]]), seconds=10)
+    # Same length, other samples: the key is the audio, not the range.
+    write_audio(root, "mic", START + timedelta(seconds=30), tone(10, level=4000))
+
+    record = pipeline.run(
+        DiarizationConfig(),
+        host=HOST,
+        interaction="next",
+        channel="mic",
+        start=START + timedelta(seconds=30),
+        end=START + timedelta(seconds=40),
+        diarizer=FakeDiarizer(),
+    )
+
+    assert record.outcome == "ok" and record.segments == []
+    assert len(list((tmp_path / "cache" / SETUP).glob("*.json"))) == 2

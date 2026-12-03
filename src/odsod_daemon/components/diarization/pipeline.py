@@ -10,10 +10,14 @@ them and never writes them.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import cast
 
 import numpy as np
@@ -30,12 +34,13 @@ from odsod_daemon.components.diarization.contract import (
 )
 from odsod_daemon.components.diarization.voices import (
     RECORDS,
+    decode,
     encode,
     harvest_samples,
     samples,
     voiceprints,
 )
-from odsod_daemon.lib import audio, clock, paths, streams
+from odsod_daemon.lib import audio, clock, documents, paths, streams
 from odsod_daemon.lib import config as lib_config
 
 log = logging.getLogger(__name__)
@@ -50,6 +55,82 @@ class Analysis:
 
     clusters: list[match.Cluster]
     segments: list[Segment]
+
+
+@dataclass(frozen=True)
+class Cached:
+    """A saved analysis and the run time it was recorded with."""
+
+    analysis: Analysis
+    ms: int | None
+
+
+def cache_path(setup: str, values: np.ndarray) -> Path | None:
+    """Where this setup's analysis of this audio would be saved."""
+    root = os.environ.get(paths.DIARIZE_CACHE)
+    if not root:
+        return None
+    digest = hashlib.sha256(values.tobytes()).hexdigest()[:32]
+    return Path(root) / setup / f"{digest}.json"
+
+
+def read_analysis(setup: str, values: np.ndarray) -> Cached | None:
+    """A saved analysis of the same audio and setup, or None.
+
+    The bench saves what one setup clustered, so a voiceprint or precedence
+    setup reuses it instead of paying the clustering again (ADR-0028). The
+    names are still matched on every run, against that run's people, voices
+    and voiceprint settings.
+    """
+    path = cache_path(setup, values)
+    if path is None or not path.is_file():
+        return None
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        analysis = Analysis(
+            clusters=[
+                match.Cluster(
+                    id=str(item["id"]),
+                    embedding=decode(item["embedding_b64"]),
+                    duration_s=float(item["duration_s"]),
+                    first_s=float(item["first_s"]),
+                )
+                for item in value["clusters"]
+            ],
+            segments=[Segment.model_validate(item) for item in value["segments"]],
+        )
+        ms = value.get("ms")
+    except KeyError, TypeError, ValueError:
+        # A half-written or older file is no hit; the run clusters its own.
+        return None
+    return Cached(analysis=analysis, ms=ms if isinstance(ms, int) else None)
+
+
+def write_analysis(
+    setup: str, values: np.ndarray, analysis: Analysis, ms: int | None
+) -> None:
+    """Save one analysis, or nothing when no cache directory is set."""
+    path = cache_path(setup, values)
+    if path is None:
+        return
+    documents.write_json(
+        path,
+        {
+            "ms": ms,
+            "clusters": [
+                {
+                    "id": cluster.id,
+                    "embedding_b64": encode(cluster.embedding),
+                    "duration_s": cluster.duration_s,
+                    "first_s": cluster.first_s,
+                }
+                for cluster in analysis.clusters
+            ],
+            "segments": [
+                segment.model_dump(mode="json") for segment in analysis.segments
+            ],
+        },
+    )
 
 
 def roots_for(host: str) -> paths.Roots:
@@ -244,7 +325,10 @@ def run(
         log.warning("diarization: harvest stopped: %s", error)
 
     values = samples(audio.cut(roots.state, channel, start, end))
-    if values.any():
+    cached = read_analysis(setup, values) if setup and values.any() else None
+    if cached is not None:
+        outcome, analysis = "ok", cached.analysis
+    elif values.any():
         outcome, analysis = "ok", analyse(diarizer, values, settings)
     elif _on_disk(roots, channel, start, end):
         outcome, analysis = "empty", Analysis(clusters=[], segments=[])
@@ -268,7 +352,7 @@ def run(
             )
             for index, cluster in enumerate(analysis.clusters)
         }
-    return _append(
+    record = _append(
         roots,
         setup,
         embedding,
@@ -279,8 +363,12 @@ def run(
         outcome=outcome,
         segments=analysis.segments,
         clusters=clusters,
-        ms=_ms(began),
+        # A cached analysis keeps its own time, so `diarize_rtf` stays real.
+        ms=cached.ms if cached is not None and cached.ms is not None else _ms(began),
     )
+    if cached is None and outcome == "ok" and setup is not None:
+        write_analysis(setup, values, analysis, record.ms)
+    return record
 
 
 def _on_disk(roots: paths.Roots, channel: str, start: datetime, end: datetime) -> bool:
