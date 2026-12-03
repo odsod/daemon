@@ -62,6 +62,10 @@ class DiarizationRecord(_Record):
     clusters: dict[str, ClusterInfo] = {}
     # Fingerprint of the models and settings that produced this record.
     setup: str | None = None
+    # Fingerprint of the embedding model alone. ``voices/`` samples and
+    # ``people.yaml`` references compare this, so retuning the clustering
+    # knobs keeps a centroid usable (ADR-0028).
+    embedding_setup: str | None = None
     ms: int | None = None
     error: str | None = None
 
