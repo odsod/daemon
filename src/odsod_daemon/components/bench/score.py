@@ -181,9 +181,11 @@ def _assignment(lines: Sequence[SpeakerLine]) -> dict[str, str]:
         )
         if score > best_score:
             best_score = score
+            # Under-splitting leaves spare speakers at the end of ``order``;
+            # the real clusters are its first ``len(clusters)`` entries.
             best = {
                 cluster: name
-                for cluster, name in zip(clusters, order, strict=True)
+                for cluster, name in zip(clusters, order, strict=False)
                 if not name.startswith("~s")
             }
     return best
