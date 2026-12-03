@@ -328,3 +328,21 @@ def test_report_json_holds_every_text_field(bench_root):
     text = runner.invoke(app, ["report"])
     assert text.exit_code == 0
     assert "live-transcript AC-3, AC-4" in text.output
+
+
+def test_report_cases_limits_the_rows(bench_root):
+    """`bench report --cases` scores only the named cases."""
+    _roots, ids = setup_cases(bench_root)
+    runner = CliRunner()
+
+    result = runner.invoke(app, ["report", "--cases", ids["ambient"], "--json"])
+
+    assert result.exit_code == 0, result.output
+    rows = json.loads(result.output)["rows"]
+    wer = [
+        row
+        for row in rows
+        if row["measure"] == "wer" and row["group"] == "ambient mic sv"
+    ]
+    assert len(wer) == 1 and wer[0]["accepted"] == 1 and wer[0]["draft"] == 0
+    assert all(row["group"] != "dictation en" for row in rows)

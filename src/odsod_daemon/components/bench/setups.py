@@ -58,6 +58,10 @@ class DiarizationSetup(BaseModel):
     settings: dict[str, Any] = Field(default_factory=dict)
     # Overrides of the `interactions` section: `speaker_precedence` lives here.
     interactions: dict[str, Any] = Field(default_factory=dict)
+    # Which browser `speaking` signals the sandbox drops, for calibration.
+    mask: Literal["none", "fold-1", "fold-2", "all"] = "none"
+    # A `people.yaml` of the setup's own, in place of the host's (bench replay).
+    people_file: str | None = None
 
 
 class Setup(BaseModel):
@@ -256,6 +260,7 @@ def manifest(setup: Setup, roots: paths.Roots) -> SetupManifest:
         settings = {
             "diarization": diarization_settings(setup, roots),
             "interactions": interaction_settings(setup, roots),
+            "mask": setup.diarization.mask if setup.diarization else "none",
         }
     else:
         asr = setup.asr

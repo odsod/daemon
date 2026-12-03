@@ -292,18 +292,46 @@ def run_command(
 @app.command("report")
 def report_command(
     setup: str | None = typer.Option(None, "--setup"),
+    case_ids: str | None = typer.Option(
+        None, "--cases", help="Only these case ids, comma separated."
+    ),
     drafts: bool = typer.Option(False, "--drafts", help="Score drafts in own rows."),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Score the saved results per measure, group and setup."""
     from odsod_daemon.components.bench import report
 
-    result = report.report(paths.roots(), setup=setup, drafts=drafts)
+    wanted = None
+    if case_ids is not None:
+        wanted = {item.strip() for item in case_ids.split(",") if item.strip()}
+    result = report.report(paths.roots(), setup=setup, drafts=drafts, case_ids=wanted)
     cli.emit(
         result,
         as_json=as_json,
         text=lambda value: report.render(value.rows),
     )
+
+
+@app.command("replay")
+def replay_command(
+    name: str = typer.Argument(...),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Replay the setup's cases in time order, learning names as the vault does."""
+    from odsod_daemon.components.bench import replay
+
+    section = _bench()
+    try:
+        setup = section.setup(name)
+    except KeyError as error:
+        typer.echo(error.args[0], err=True)
+        raise typer.Exit(1) from error
+    try:
+        result = replay.run(paths.roots(), setup)
+    except (ValueError, RuntimeError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    cli.emit(result, as_json=as_json, text=replay.render)
 
 
 __all__ = ["app"]

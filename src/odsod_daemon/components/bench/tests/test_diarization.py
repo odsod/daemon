@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from odsod_daemon.components.bench import (
     cases,
@@ -492,12 +493,16 @@ def fake_call(
     fail: str | None = None,
     before=None,
     after=None,
+    caches: list | None = None,
+    people: list | None = None,
 ):
     """A fake child: ``before`` sees the sandbox at `diarize run`, ``after``
     at `interactions --once`."""
 
-    def call(args, base, *, timeout_s=None, label=None):
+    def call(args, base, *, timeout_s=None, label=None, cache=None):
         calls.append(list(args))
+        if caches is not None:
+            caches.append(cache)
         if args[:2] == ["diarize", "run"] and before is not None:
             before(base)
         if args[:2] == ["diarize", "run"]:
@@ -524,6 +529,9 @@ def fake_call(
             return None
         if after is not None:
             after(base)
+        if people is not None:
+            path = base / "config/people.yaml"
+            people.append(path.read_text() if path.exists() else "")
         documents.write(
             base / "state/documents/interactions/doc.md",
             "---\ntype: interaction\n---\n\n# T\n\n## Transcript\n\n"
@@ -990,6 +998,221 @@ def test_a_meeting_source_drafts_only_confident_browser_names(bench_root):
         paths.roots(), [cases.Source(source_id=ident, kind="interaction")]
     )
     assert again == ([], [cases.Skip(ident, "already-a-case")])
+
+
+# --- calibration hooks: masks, records, a setup's people and the cache ---
+
+
+def diarization_setup(mask: str = "none", people_file: str | None = None):
+    return setups.Setup.model_validate(
+        {
+            "name": "diarization",
+            "kind": "diarization",
+            "cases": ["interaction"],
+            "diarization": {
+                "mask": mask,
+                "people_file": people_file,
+                "settings": {},
+                "interactions": {},
+            },
+        }
+    )
+
+
+def sandbox_base(root: Path) -> Path:
+    base = root / "sandbox"
+    for name in ("state", "run", "config"):
+        (base / name).mkdir(parents=True)
+    return base
+
+
+def test_each_fold_masks_its_own_half_of_the_reference_lines(bench_root):
+    stored = upsert_case(bench_root)
+    roots = paths.roots()
+    assert sandbox.masked_lines(roots, stored, "none") == set()
+    assert sandbox.masked_lines(roots, stored, "fold-1") == {"line-1"}
+    assert sandbox.masked_lines(roots, stored, "fold-2") == {"line-2"}
+    assert sandbox.masked_lines(roots, stored, "all") == {"line-1", "line-2"}
+
+
+def test_a_fold_hides_one_lines_speaking_and_restores_the_prior_state(
+    bench_root, monkeypatch
+):
+    stored = upsert_case(bench_root, meeting=True)
+    seen: dict[str, Any] = {}
+
+    def after(base):
+        seen["speaking"] = [
+            record["names"]
+            for path in (base / "state/events/signals").glob("*.jsonl")
+            for record in streams.read_day(path)
+            if record["kind"] == "speaking"
+        ]
+
+    monkeypatch.setattr(sandbox, "call", fake_call([], after=after))
+    setup = diarization_setup(mask="fold-1")
+
+    result = sandbox.run_diarization(
+        setup, setups.manifest(setup, paths.roots()), paths.roots(), stored
+    )
+
+    assert result.outcome == "ok"
+    # The browser's own event, the clear at line-1, and its state at the end.
+    assert seen["speaking"] == [["Alice"], [], ["Alice"]]
+    assert [line.masked for line in result.lines] == [True, False]
+
+
+def test_mask_all_drops_every_speaking_signal(bench_root, monkeypatch):
+    stored = upsert_case(bench_root, meeting=True)
+    seen: dict[str, Any] = {}
+
+    def after(base):
+        seen["kinds"] = [
+            record["kind"]
+            for path in (base / "state/events/signals").glob("*.jsonl")
+            for record in streams.read_day(path)
+        ]
+
+    monkeypatch.setattr(sandbox, "call", fake_call([], after=after))
+    setup = diarization_setup(mask="all")
+
+    sandbox.run_diarization(
+        setup, setups.manifest(setup, paths.roots()), paths.roots(), stored
+    )
+
+    assert seen["kinds"] == ["meeting-start"]
+
+
+def test_the_mask_reaches_the_fingerprint(bench_root):
+    roots = paths.roots()
+    plain = setups.manifest(diarization_setup(mask="none"), roots)
+    masked = setups.manifest(diarization_setup(mask="fold-2"), roots)
+    assert plain.fingerprint != masked.fingerprint
+    assert masked.settings["mask"] == "fold-2"
+
+
+def test_the_diarize_child_reads_the_analysis_cache(bench_root, monkeypatch):
+    stored = upsert_case(bench_root)
+    setup = interaction_setup()
+    caches: list = []
+    monkeypatch.setattr(sandbox, "call", fake_call([], caches=caches))
+
+    sandbox.run_diarization(
+        setup, setups.manifest(setup, paths.roots()), paths.roots(), stored
+    )
+
+    assert caches == [sandbox.diarize_cache(paths.roots()), None]
+    assert caches[0] == paths.roots().state / "bench/.cache/diarize"
+
+
+def test_the_run_saves_the_case_record_under_its_source_id(bench_root, monkeypatch):
+    roots = paths.roots()
+    stored = upsert_case(bench_root)
+    setup = interaction_setup()
+    manifest = setups.manifest(setup, roots)
+    monkeypatch.setattr(sandbox, "call", fake_call([]))
+
+    sandbox.run_diarization(setup, manifest, roots, stored)
+
+    path = sandbox.records_cache(roots, manifest.fingerprint) / f"{stored.id}.json"
+    saved = json.loads(path.read_text())
+    assert saved["input"] == stored.source_id == "abc"
+    assert saved["outcome"] == "ok"
+
+
+def test_a_setup_people_file_stands_in_for_the_hosts(bench_root):
+    roots = paths.roots()
+    stored = upsert_case(bench_root)
+    (bench_root / "config/people.yaml").write_text("- name: Host Person\n")
+    people = bench_root / "setup-people.yaml"
+    people.write_text("- name: Alice\n")
+    base = sandbox_base(bench_root)
+
+    sandbox._write_diarization_config(
+        base, roots, diarization_setup(people_file=str(people)), stored
+    )
+
+    written = yaml.safe_load((base / "config/people.yaml").read_text())
+    assert [person["name"] for person in written] == ["Alice"]
+
+
+def test_a_missing_setup_people_file_is_refused(bench_root):
+    stored = upsert_case(bench_root)
+    setup = diarization_setup(people_file=str(bench_root / "missing.yaml"))
+
+    with pytest.raises(ValueError, match=r"people\.yaml not found"):
+        sandbox._write_diarization_config(
+            sandbox_base(bench_root), paths.roots(), setup, stored
+        )
+
+
+def test_a_setup_people_file_reads_this_setups_saved_records(bench_root):
+    roots = paths.roots()
+    stored = upsert_case(bench_root)
+    people = bench_root / "setup-people.yaml"
+    people.write_text(
+        "- name: Alice\n  voices:\n"
+        f"    - host: {stored.host}\n      interaction: abc\n      cluster: c0\n"
+        f"    - host: {stored.host}\n      interaction: other\n      cluster: c1\n"
+    )
+    setup = diarization_setup(people_file=str(people))
+    fingerprint = setups.manifest(setup, roots).fingerprint
+    other = stored.model_copy(update={"id": "int-other", "source_id": "other"})
+    sandbox.save_case_record(roots, fingerprint, stored, {"outcome": "ok"})
+    sandbox.save_case_record(
+        roots, fingerprint, other, {"outcome": "ok", "clusters": {"c1": {}}}
+    )
+
+    sandbox._write_diarization_config(sandbox_base(bench_root), roots, setup, stored)
+
+    copied = [
+        record
+        for path in (bench_root / "sandbox/state/diarization").glob("*.jsonl")
+        for record in streams.read_day(path)
+    ]
+    assert [record["input"] for record in copied] == ["other"]
+
+
+def test_masked_lines_score_in_their_own_rows(bench_root):
+    roots = paths.roots()
+    stored = upsert_case(bench_root)
+    (bench_root / "config/people.yaml").write_text("- name: Alice\n")
+    directory = cases.case_dir(roots, stored.id)
+    (directory / "signals.json").write_text(
+        json.dumps(
+            {"signals": [{"kind": "meeting-start", "platform": "meet", "code": "abc"}]}
+        )
+    )
+    (directory / "reference_speakers.yaml").write_text("line-1: Alice\nline-2: Bob\n")
+    cases.accept(roots, [stored.id], by="owner")
+    manifest = setups.manifest(interaction_setup(), roots)
+    result = BenchResult(
+        setup=manifest,
+        outcome="ok",
+        ts=clock.iso(),
+        seconds=20.0,
+        diarize_ms=2000,
+        lines=[
+            ResultLine(id="line-1", seconds=10.0, name="Alice", cluster="c0"),
+            ResultLine(
+                id="line-2", seconds=10.0, name="Alice", cluster="c1", masked=True
+            ),
+        ],
+    )
+    documents.write_json(
+        directory / "results" / f"{manifest.fingerprint}.json",
+        result.model_dump(mode="json", exclude_none=True),
+    )
+
+    built = report.rows(roots)
+    rows = {(row.measure, row.lines): row for row in built}
+
+    assert rows[("speaker_accuracy", "unmasked")].score == 100.0
+    assert rows[("cluster_accuracy", "unmasked")].score is None
+    assert rows[("voiceprint_far", "masked")].score == 100.0
+    assert rows[("cluster_accuracy", "masked")].score == 100.0
+    assert next(row for row in built if row.measure == "diarize_rtf").lines is None
+    assert "lines masked" in report.render([rows[("voiceprint_far", "masked")]])
 
 
 def test_a_meeting_end_soon_after_the_case_comes_along(bench_root):
