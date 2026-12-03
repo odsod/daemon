@@ -32,6 +32,7 @@ SUBSYSTEMS = {
     "transcript": "transcript",
     "note": "transcript",
     "pin": "transcript",
+    "diarization": "diarization",
     "interactions": "interactions",
     "publish": "publishing",
     "recorder": "recorder",

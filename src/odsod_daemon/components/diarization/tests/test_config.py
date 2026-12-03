@@ -1,0 +1,67 @@
+"""Defaults of the diarization section (ADR-0028, model spike)."""
+
+import pytest
+from pydantic import ValidationError
+
+from odsod_daemon.components.diarization.config import DiarizationConfig
+
+
+@pytest.mark.parametrize(
+    "field,expected",
+    [
+        ("enabled", False),
+        ("threads", 4),
+        ("segmentation_model", "pyannote-segmentation-3.0"),
+        ("embedding_model", "campplus"),
+        ("min_duration_on_s", 0.3),
+        ("min_duration_off_s", 0.5),
+        ("cluster_threshold", 1.0),
+        ("max_chunk_s", 1800),
+        ("min_sample_s", 1.5),
+        ("use_signal_samples", False),
+        ("max_attempts", 2),
+    ],
+)
+def test_defaults(field, expected):
+    assert getattr(DiarizationConfig(), field) == expected
+
+
+def test_knobs_that_wait_for_the_bench_start_unset():
+    config = DiarizationConfig()
+    assert config.chunk_link_threshold is None
+    assert config.voiceprint_threshold is None
+    assert config.voiceprint_margin is None
+    assert config.max_samples_per_speaker is None
+    assert config.harvest_max_s is None
+    assert config.timeout_s is None
+
+
+def test_an_owner_config_overrides_a_default():
+    config = DiarizationConfig(
+        enabled=True, threads=2, cluster_threshold=0.6, harvest_max_s=600
+    )
+    assert config.enabled is True
+    assert config.threads == 2
+    assert config.cluster_threshold == 0.6
+    assert config.harvest_max_s == 600
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("threads", 0),
+        ("cluster_threshold", 0),
+        ("voiceprint_threshold", 1.5),
+        ("max_chunk_s", 0),
+        ("min_sample_s", 0),
+        ("max_attempts", 0),
+    ],
+)
+def test_bad_values_are_rejected(field, value):
+    with pytest.raises(ValidationError):
+        DiarizationConfig(**{field: value})
+
+
+def test_a_misspelled_key_is_an_error():
+    with pytest.raises(ValidationError):
+        DiarizationConfig.model_validate({"cluster_treshold": 0.6})
