@@ -63,6 +63,16 @@ def test_cluster_defaults_to_an_unnamed_label():
     assert cluster.score is None and cluster.embedding_b64 is None
 
 
+@pytest.mark.parametrize("source", ["vault", "owner", "signal"])
+def test_a_cluster_name_records_its_source(source):
+    cluster = ClusterInfo(label="Alice", name="Alice", source=source, duration_s=3)
+    assert cluster.source == source
+    with pytest.raises(ValidationError):
+        ClusterInfo.model_validate(
+            {"label": "Alice", "source": "auto", "duration_s": 3}
+        )
+
+
 @pytest.mark.parametrize("outcome", ["ok", "empty", "expired", "failed"])
 def test_every_outcome_of_the_seam_loads(outcome):
     assert record(outcome=outcome).outcome == outcome
@@ -99,8 +109,11 @@ def test_voice_sample_needs_its_setup_and_embedding():
         duration_s=10,
         setup="campplus",
         embedding_b64="AAAA",
+        input="dic-1",
     )
     assert sample.kind == "sample" and sample.source == "owner"
+    # The clip it came from is how harvest skips an input it already has.
+    assert sample.input == "dic-1"
     with pytest.raises(ValidationError):
         VoiceSample.model_validate(
             {

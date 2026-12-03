@@ -19,9 +19,10 @@ Channel = Literal["mic", "sys"]
 # Where a voice sample came from (ADR-0028): a dictation clip of the owner,
 # or a `sys` line where the browser named one other person.
 SampleSource = Literal["owner", "signal"]
-# Where a cluster's name came from: the owner's people.yaml reference, or a
-# print built from owner or signal samples.
-NameSource = Literal["vault", "owner", "signal"]
+# Where a cluster's name came from (ADR-0028): a ``people.yaml`` centroid
+# reference (the vault feedback loop), or a print built from owner or signal
+# samples.
+MatchSource = Literal["vault", "owner", "signal"]
 
 
 class _Record(BaseModel):
@@ -43,7 +44,7 @@ class ClusterInfo(_Record):
     label: str
     name: str | None = None
     score: float | None = None
-    source: NameSource | None = None
+    source: MatchSource | None = None
     duration_s: float
     # The L2-normalized centroid as float32 (ADR-0028), about 1.4 KB.
     embedding_b64: str | None = None

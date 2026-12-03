@@ -56,6 +56,9 @@ def test_centroid_rejects_no_vectors_or_bad_weights():
         match.centroid([np.ones(2)], [0])
     with pytest.raises(ValueError):
         match.centroid([np.ones(2)], [1, 2])
+    # A negative weight would push the mean the other way.
+    with pytest.raises(ValueError, match="zero or more"):
+        match.centroid([np.ones(2), np.zeros(2)], [2.0, -1.0])
 
 
 @pytest.mark.parametrize(
@@ -97,6 +100,22 @@ def test_link_reuses_a_voice_across_chunks_and_adds_its_duration():
     assert [cluster.id for cluster in link.clusters] == ["c0"]
     assert link.clusters[0].duration_s == 15
     assert link.maps == [{"0": "c0"}, {"0": "c0"}]
+
+
+def test_link_keeps_two_close_pieces_of_one_chunk_apart():
+    """The engine already split them; linking must not merge them back."""
+    chunk = [piece("0", [1, 0], first=0), piece("1", [0.99, 0.1], first=20)]
+    link = match.link([chunk], 0.7)
+    assert [cluster.id for cluster in link.clusters] == ["c0", "c1"]
+    assert link.maps == [{"0": "c0", "1": "c1"}]
+
+
+def test_link_lets_one_prior_voice_take_one_piece_per_chunk():
+    first = [piece("0", [1, 0], first=0)]
+    second = [piece("0", [1, 0], first=600), piece("1", [0.99, 0.1], first=620)]
+    link = match.link([first, second], 0.7)
+    assert [cluster.id for cluster in link.clusters] == ["c0", "c1"]
+    assert link.maps[1] == {"0": "c0", "1": "c1"}
 
 
 def test_link_keeps_voices_apart_below_the_threshold():
@@ -156,10 +175,30 @@ SEGMENTS = [segment("c0", 0, 10), segment("c1", 12, 20), segment("c2", 30, 40)]
         ((21.5, 22), None),
         ((45, 50), None),
         ((27.9, 28.5), None),
+        ((21.1, 22), None),
     ],
 )
 def test_assign_takes_the_greatest_overlap_else_the_nearest(line, expected):
     assert match.assign([line], SEGMENTS) == [expected]
+
+
+def test_assign_names_a_line_whose_padded_edge_only_touches_a_turn():
+    # The padded edge reaches exactly the end of the turn, and the other way
+    # round: a turn starts exactly at the padded end of the line.
+    assert match.assign([(10.2, 12)], [segment("c0", 0, 10)]) == ["c0"]
+    assert match.assign([(9, 11.8)], [segment("c0", 12, 20)]) == ["c0"]
+
+
+def test_assign_reads_a_nested_turn_by_its_own_end():
+    # pyannote emits nested turns: c1 sits inside c0.
+    nested = [segment("c0", 0, 10), segment("c1", 2, 5)]
+    assert match.assign([(6, 9)], nested) == ["c0"]
+    assert match.assign([(10.5, 11)], nested) == ["c0"]
+
+
+def test_assign_measures_the_nearest_gap_without_the_pad():
+    # 1.1 s past c1: inside the padded 1.2 s reach, outside the 1.0 s rule.
+    assert match.assign([(21.1, 22)], SEGMENTS) == [None]
 
 
 def test_assign_pads_the_line_before_it_meets_a_turn():

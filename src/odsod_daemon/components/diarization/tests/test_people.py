@@ -38,6 +38,29 @@ def test_entries_keep_order_and_extra_keys(roots):
     assert entries[1].aliases == [] and entries[1].voices == []
 
 
+@pytest.mark.parametrize("text", ["", "null\n", "# nothing yet\n"])
+def test_an_empty_file_is_no_people(roots, text):
+    (roots.config / "people.yaml").write_text(text)
+    assert people.load(roots) == []
+
+
+@pytest.mark.parametrize("text", ["false\n", "0\n", "just a string\n"])
+def test_a_scalar_file_is_not_an_empty_file(roots, text):
+    (roots.config / "people.yaml").write_text(text)
+    with pytest.raises(ValueError, match=r"people\.yaml"):
+        people.load(roots)
+
+
+@pytest.mark.parametrize(
+    "voices",
+    ["[laptop]", "laptop", "[{host: laptop}]", "[{host: h, interaction: i}]"],
+)
+def test_a_bad_voice_reference_raises(roots, voices):
+    (roots.config / "people.yaml").write_text(f"- name: Alice\n  voices: {voices}\n")
+    with pytest.raises(ValueError, match=r"people\.yaml"):
+        people.load(roots)
+
+
 def test_no_file_is_empty(roots):
     assert people.load(roots) == []
     assert people.path(roots) is None
