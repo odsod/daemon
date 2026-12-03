@@ -392,14 +392,7 @@ def _host_people(roots: paths.Roots) -> list[Person]:
 
 def _host_roots(roots: paths.Roots) -> list[tuple[str, paths.Roots]]:
     """This root, then every satellite host root on the base (ADR-0024)."""
-    common = setups.host_section(roots, "common")
-    found = [(str(common.get("host") or "unknown"), roots)]
-    for name in paths.satellites(state=roots.state):
-        state = roots.state / paths.HOSTS / name
-        found.append(
-            (name, paths.Roots(state=state, run=state / "run", config=roots.config))
-        )
-    return found
+    return bench_cases.host_roots(roots)
 
 
 def _write_diarization_records(

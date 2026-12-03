@@ -937,3 +937,56 @@ def test_the_child_never_sees_the_cases_own_speech(bench_root, monkeypatch):
 
     assert result.outcome == "ok"
     assert seen == {"text": [], "signals": [], "voices": []}
+
+
+def test_a_meeting_source_drafts_only_confident_browser_names(bench_root):
+    """`--from` takes a whole interaction; the draft leaves out the owner."""
+    ident = add_interaction_case(bench_root, meeting=True)
+    config(
+        bench_root,
+        {
+            "bench": {"cases": {**BENCH["cases"], "max_interaction_min": 0.1}},
+            "interactions": {**OWNER, "owner_aliases": ["Me"]},
+        },
+    )
+    record = json.loads(
+        next((bench_root / "state/interactions").glob("*.jsonl")).read_text()
+    )
+    start = clock.parse_iso(record["start"])
+    signals = bench_root / "state/events/signals"
+    streams.append(
+        streams.day_path(signals, start.date()),
+        {
+            "ts": clock.iso(start + timedelta(seconds=10)),
+            "at": clock.iso(start + timedelta(seconds=10)),
+            "kind": "speaking",
+            "platform": "meet",
+            "code": "abc",
+            "names": ["Me"],
+        },
+    )
+    meeting = {"platform": "meet", "code": "abc", "kind": "meeting-start"}
+    meeting["at"] = meeting["ts"] = clock.iso(start - timedelta(seconds=30))
+    streams.append(
+        streams.day_path(bench_root / "state/interactions", start.date()),
+        {**record, "meeting": meeting},
+    )
+
+    written, skipped = cases.from_sources(
+        paths.roots(), [cases.Source(source_id=ident, kind="interaction")]
+    )
+
+    assert (written, skipped) == ([f"int-{ident}"], [])
+    stored = next(item for item in cases.load_cases(paths.roots()))
+    assert stored.host == "test-host"
+    assert cases.reference_speakers(paths.roots(), stored) == {"line-1": "Alice"}
+    directory = cases.case_dir(paths.roots(), stored.id)
+    coverage = json.loads((directory / "coverage.json").read_text())["lines"]
+    assert [(item["id"], item["confident"]) for item in coverage] == [
+        ("line-1", True),
+        ("line-2", False),
+    ]
+    again = cases.from_sources(
+        paths.roots(), [cases.Source(source_id=ident, kind="interaction")]
+    )
+    assert again == ([], [cases.Skip(ident, "already-a-case")])
