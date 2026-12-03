@@ -33,6 +33,8 @@ def fields(
             entropy_thold=str(speech.dictation.entropy_thold),
             logprob_thold=str(speech.dictation.logprob_thold),
         )
+    elif speech.ambient.beam_size is not None and clip_s >= speech.ambient.beam_min_s:
+        result["beam_size"] = str(speech.ambient.beam_size)
     return result
 
 

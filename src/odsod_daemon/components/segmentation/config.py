@@ -48,6 +48,11 @@ class Ambient(BaseModel):
     no_speech_max: float | None = Field(default=0.6, ge=0, le=1)
     logprob_min: float | None = -1.0
     prompt_min_s: float | None = Field(default=3.0, gt=0)
+    # Bench 2026-12-03 (ADR-0012): beam search writes better text on clips
+    # from 3 s at ~6% more time, and invents more on shorter ones. None or a
+    # clip under beam_min_s keeps greedy decoding. Dictation is on Parakeet.
+    beam_size: int | None = Field(default=5, ge=1)
+    beam_min_s: float = Field(default=3.0, ge=0)
 
 
 class Dictation(BaseModel):

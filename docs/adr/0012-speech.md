@@ -256,8 +256,15 @@ Per channel (`mic`, `sys`) one task reads new audio and runs the cutter.
 | `language`                       | `ambient.language` (`auto`)                      | `en` (owner decision) |
 | `prompt`                         | Glossary tail; none under `ambient.prompt_min_s` | Glossary tail         |
 | `entropy_thold`, `logprob_thold` | Server defaults                                  | 2.8, −1.25            |
+| `beam_size`                      | `ambient.beam_size` (5) from `beam_min_s` (3 s)  | Not sent              |
 | Timeout                          | 60 s                                             | 8 s                   |
 
+- **Beam search:** bench 2026-12-03, 300 ambient clips, large-v3: beam 5
+  changed 139 clips against greedy at 6% more median time. On clips from
+  3 s it mostly fixed words and grammar ("kämlade … sprung lunt" →
+  "himlade … sprang runt"); under 3 s it invented more (4 known phantoms
+  against 1). `entropy_thold` 2.8 changed no clip. Owner decision: beam 5
+  from 3 s.
 - **Glossary prompt:** terms joined with `, `, taken from the end of
   `glossary.yaml` until `glossary_prompt_chars` (800, about 200 tokens).
   Whisper keeps only the tail of a long prompt, so the most important
@@ -472,7 +479,9 @@ Section `speech`:
       "fallback_language": "sv",
       "no_speech_max": 0.6,
       "logprob_min": -1.0,
-      "prompt_min_s": 3
+      "prompt_min_s": 3,
+      "beam_size": 5,
+      "beam_min_s": 3
     },
     "dictation": {
       "presence_threshold": 0.3,
