@@ -552,11 +552,13 @@ def interaction_signals(source: paths.Roots, candidate: Candidate) -> list[dict]
 
     Each kind holds its state, so the last record of each kind before the
     start comes along, unless its meeting ended before the start. The first
-    record after the end is what closes the range.
+    record after the end is what closes the range, and the first meeting-end
+    after it closes the meeting, so the sandbox can end the interaction.
     """
     found: list[tuple[datetime, dict]] = []
     held: dict[tuple[str, str, str], tuple[datetime, dict]] = {}
     after: dict[tuple[str, str], tuple[datetime, dict]] = {}
+    ended: dict[tuple[str, str], tuple[datetime, dict]] = {}
     before: dict[tuple[str, str], list[tuple[datetime, dict]]] = defaultdict(list)
     for record in streams.read_days(
         source.state / "events/signals", candidate.start.date(), candidate.end.date()
@@ -570,8 +572,13 @@ def interaction_signals(source: paths.Roots, candidate: Candidate) -> list[dict]
             found.append((moment, record))
         elif moment < candidate.start:
             before[key].append((moment, record))
-        elif key not in after or moment < after[key][0]:
-            after[key] = (moment, record)
+        else:
+            if key not in after or moment < after[key][0]:
+                after[key] = (moment, record)
+            if record.get("kind") == "meeting-end" and (
+                key not in ended or moment < ended[key][0]
+            ):
+                ended[key] = (moment, record)
     for key, records in before.items():
         records.sort(key=lambda item: item[0])
         closed = max(
@@ -593,6 +600,7 @@ def interaction_signals(source: paths.Roots, candidate: Candidate) -> list[dict]
                 held[slot] = (moment, record)
     found += list(held.values())
     found += list(after.values())
+    found += [item for item in ended.values() if item not in after.values()]
     return [record for _moment, record in sorted(found, key=lambda item: item[0])]
 
 
