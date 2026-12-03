@@ -8,9 +8,11 @@ from typer.testing import CliRunner
 from odsod_daemon.components.bench import cases, report, setups
 from odsod_daemon.components.bench.cli import app
 from odsod_daemon.components.bench.contract import (
+    BenchCase,
     BenchResult,
     ModelRef,
     Outcome,
+    ResultLine,
     SetupManifest,
 )
 from odsod_daemon.components.bench.tests.conftest import (
@@ -346,3 +348,177 @@ def test_report_cases_limits_the_rows(bench_root):
     ]
     assert len(wer) == 1 and wer[0]["accepted"] == 1 and wer[0]["draft"] == 0
     assert all(row["group"] != "dictation en" for row in rows)
+
+
+# --- diarization rows: the mask and the setup's own known names ---
+
+
+def add_interaction_result(
+    root: Path,
+    *,
+    truth: dict[str, str],
+    lines: list[ResultLine],
+    case_id: str = "int-a",
+    mask: str = "all",
+    known: list[str] | None = None,
+    meeting: bool = False,
+    outcome: Outcome = "ok",
+) -> paths.Roots:
+    """One accepted interaction case with a diarization result."""
+    roots = paths.roots()
+    start = clock.utc_now() - timedelta(hours=2)
+    case = BenchCase(
+        id=case_id,
+        kind="interaction",
+        host="test-host",
+        start=clock.iso(start),
+        end=clock.iso(start + timedelta(seconds=20)),
+        source_id=case_id.removeprefix("int-"),
+        created=clock.iso(),
+    )
+    directory = cases.case_dir(roots, case.id)
+    documents.write_json(directory / "case.json", case.model_dump(mode="json"))
+    (directory / "reference.md").write_text("# Decisions\n")
+    (directory / "reference_speakers.yaml").write_text(
+        "".join(f"{line_id}: {name}\n" for line_id, name in truth.items())
+    )
+    if meeting:
+        (directory / "signals.json").write_text(
+            json.dumps(
+                {
+                    "signals": [
+                        {"kind": "meeting-start", "platform": "meet", "code": "abc"}
+                    ]
+                }
+            )
+        )
+    cases.accept(roots, [case.id], by="owner")
+    manifest = SetupManifest(
+        name="s2",
+        kind="diarization",
+        model=ModelRef(name="campplus"),
+        fingerprint="fp-s2",
+        settings={"mask": mask},
+    )
+    result = BenchResult(
+        setup=manifest,
+        outcome=outcome,
+        error=None if outcome == "ok" else "boom",
+        ts=clock.iso(),
+        seconds=20.0,
+        known=known,
+        lines=lines,
+    )
+    documents.write_json(
+        directory / "results" / f"{manifest.fingerprint}.json",
+        result.model_dump(mode="json", exclude_none=True),
+    )
+    return roots
+
+
+def add_people_file(root: Path, text: str) -> str:
+    path = root / "people.yaml"
+    path.write_text(text)
+    return str(path)
+
+
+def test_voiceprint_far_scores_the_people_file_names(bench_root):
+    """`voiceprint_far` counts a setup's own enrolled names as known."""
+    config(bench_root, {"bench": {"setups": []}})
+    add_interaction_result(
+        bench_root,
+        truth={"line-1": "Bob"},
+        lines=[
+            ResultLine(
+                id="line-1", seconds=10.0, name="Alice", cluster="c0", masked=True
+            )
+        ],
+        known=["Alice"],
+    )
+
+    rows = {(row.measure, row.lines): row for row in report.rows(paths.roots())}
+
+    assert rows[("voiceprint_far", "masked")].score == 100.0
+    assert rows[("cluster_accuracy", "masked")].score == 100.0
+    # Bob is unknown and unnamed, so only a known voice would count here.
+    assert rows[("speaker_accuracy", "masked")].score is None
+
+
+def test_a_fold_scores_both_rows_and_a_failure_counts_on_both(bench_root):
+    config(bench_root, {"bench": {"setups": []}})
+    add_interaction_result(
+        bench_root,
+        truth={"line-1": "Alice"},
+        lines=[
+            ResultLine(
+                id="line-1", seconds=10.0, name="Alice", cluster="c0", masked=True
+            )
+        ],
+        mask="fold-1",
+    )
+
+    rows = {(row.measure, row.lines): row for row in report.rows(paths.roots())}
+
+    assert set(rows) >= {
+        ("speaker_accuracy", "unmasked"),
+        ("speaker_accuracy", "masked"),
+        ("cluster_accuracy", "masked"),
+    }
+    assert rows[("speaker_accuracy", "unmasked")].accepted == 1
+    assert rows[("speaker_accuracy", "masked")].accepted == 1
+
+    add_interaction_result(
+        bench_root,
+        case_id="int-b",
+        outcome="failed",
+        truth={"line-2": "Alice"},
+        lines=[],
+        mask="fold-1",
+    )
+
+    rows = {(row.measure, row.lines): row for row in report.rows(paths.roots())}
+    # A case with no written line still fails on both rows of the fold.
+    assert rows[("speaker_accuracy", "masked")].failed == 1
+    assert rows[("speaker_accuracy", "unmasked")].failed == 1
+
+
+def test_mask_all_gives_no_unmasked_row(bench_root):
+    """A masked run writes owner and mic lines too, and they are no row."""
+    config(bench_root, {"bench": {"setups": []}})
+    add_interaction_result(
+        bench_root,
+        truth={"line-1": "Alice"},
+        lines=[
+            ResultLine(
+                id="line-1", seconds=10.0, name="Alice", cluster="c0", masked=True
+            ),
+            ResultLine(id="line-2", seconds=5.0, name="Owner", cluster=None),
+        ],
+        mask="all",
+    )
+
+    states = {
+        row.lines
+        for row in report.rows(paths.roots())
+        if row.measure in {"speaker_accuracy", "cluster_accuracy", "voiceprint_far"}
+    }
+
+    assert states == {"masked"}
+
+
+def test_a_masked_line_does_not_count_as_a_meeting_line(bench_root):
+    """Under a mask the browser names nothing, so an unknown voice stays unscored."""
+    config(bench_root, {"bench": {"setups": []}})
+    add_interaction_result(
+        bench_root,
+        truth={"line-1": "Bob"},
+        lines=[
+            ResultLine(id="line-1", seconds=10.0, name="Bob", cluster="c0", masked=True)
+        ],
+        known=["Alice"],
+        meeting=True,
+    )
+
+    rows = {(row.measure, row.lines): row for row in report.rows(paths.roots())}
+
+    assert rows[("speaker_accuracy", "masked")].score is None

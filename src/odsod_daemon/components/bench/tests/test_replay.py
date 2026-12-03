@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 
 import yaml
@@ -213,3 +214,102 @@ def test_the_replay_command_prints_one_line_per_step(bench_root, monkeypatch):
     assert as_json.exit_code == 0, as_json.output
     document = yaml.safe_load(as_json.output)
     assert [step["case"] for step in document["steps"]] == ["int-a", "int-b"]
+
+
+def test_a_step_names_only_real_names(bench_root):
+    """`named` counts every real name, so it is `correct` plus `false_name`."""
+    roots = paths.roots()
+    start = clock.utc_now() - timedelta(hours=4)
+    case = stored_case(roots, ident="int-a", source_id="a", start=start, seconds=12)
+    (cases.case_dir(roots, case.id) / "lines.json").write_text(
+        json.dumps(
+            {
+                "lines": [
+                    {
+                        "id": "l1",
+                        "start": case.start,
+                        "end": clock.iso(start + timedelta(seconds=6)),
+                        "channel": "sys",
+                        "name": "Alice",
+                        "text": "Hej",
+                    },
+                    {
+                        "id": "l2",
+                        "start": clock.iso(start + timedelta(seconds=6)),
+                        "end": case.end,
+                        "channel": "sys",
+                        "name": "Bob",
+                        "text": "Hej",
+                    },
+                ]
+            }
+        )
+    )
+    truth = {"l1": "Alice", "l2": "Bob"}
+
+    def run_step(*lines: ResultLine) -> replay.Step:
+        return replay.step(
+            roots,
+            case,
+            sandbox.RunResult(case=case, outcome="ok", lines=list(lines)),
+            truth,
+            {"owner"},
+        )
+
+    named = run_step(
+        ResultLine(id="l1", seconds=6.0, name="Alice"),
+        ResultLine(id="l2", seconds=6.0, name="Carol"),
+    )
+    assert (named.named, named.correct, named.false_name) == (100.0, 50.0, 50.0)
+    assert named.named == named.correct + named.false_name
+
+    placeholders = run_step(
+        ResultLine(id="l1", seconds=6.0, name="Speaker 1"),
+        ResultLine(id="l2", seconds=6.0, name="Owner"),
+    )
+    assert (placeholders.named, placeholders.correct, placeholders.false_name) == (
+        0.0,
+        0.0,
+        0.0,
+    )
+
+    misspelt = run_step(
+        ResultLine(id="l1", seconds=6.0, name="Others"),
+        ResultLine(id="l2", seconds=6.0, name="Room"),
+    )
+    assert (misspelt.named, misspelt.correct, misspelt.false_name) == (0.0, 0.0, 0.0)
+
+
+def test_a_replay_uses_only_its_own_records(bench_root, monkeypatch):
+    """A set `records_from` is ignored, and the live cache stays untouched."""
+    source = {
+        "name": "s1",
+        "kind": "diarization",
+        "cases": ["interaction"],
+        "diarization": {"settings": {}, "interactions": {}},
+    }
+    config(
+        bench_root,
+        {
+            "bench": {**BENCH, "setups": [SETUP, source]},
+            "interactions": {"owner_name": "Owner"},
+        },
+    )
+    roots = paths.roots()
+    start = clock.utc_now() - timedelta(hours=4)
+    stored_case(roots, ident="int-a", source_id="a", start=start)
+    stored_case(roots, ident="int-b", source_id="b", start=start + timedelta(hours=1))
+    monkeypatch.setattr(sandbox, "call", make_call({"people": []}))
+    setup = setups.Setup.model_validate(
+        {
+            **SETUP,
+            "diarization": {**SETUP["diarization"], "records_from": "s1"},
+        }
+    )
+
+    report = replay.run(roots, setup)
+
+    first, second = report.steps
+    assert first.named == 0.0
+    assert (second.named, second.correct, second.false_name) == (100.0, 100.0, 0.0)
+    assert not (roots.state / "bench/.cache/records").exists()

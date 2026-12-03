@@ -13,6 +13,8 @@ from odsod_daemon.lib import clock
 Outcome = Literal["ok", "skipped", "failed"]
 EndCause = Literal["silence", "meeting", "pin"] | None
 Record = dict[str, Any]
+SPEAKER_PAD_S = 0.5
+"""Seconds a line is padded by when it meets the browser's speaking signal."""
 
 
 class SpeakerConfig(Protocol):
@@ -24,7 +26,7 @@ class SpeakerConfig(Protocol):
 
 
 def at(record: Record) -> datetime:
-    return clock.parse_iso(record.get("at", record["ts"]))
+    return clock.parse_iso(record.get("at") or record["ts"])
 
 
 def key(meeting: Record | None) -> tuple[str, str] | None:
@@ -150,6 +152,9 @@ def browser_seconds(
     for index, event in enumerate(changes):
         stop = at(changes[index + 1]) if index + 1 < len(changes) else end
         overlap = max(0.0, (min(end, stop) - max(start, at(event))).total_seconds())
+        if overlap <= 0:
+            # An event that only touches the padded edge names nobody.
+            continue
         for name in event.get("names", []):
             if name.casefold() not in excluded:
                 totals[name] = totals.get(name, 0) + overlap

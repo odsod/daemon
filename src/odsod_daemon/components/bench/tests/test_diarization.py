@@ -25,6 +25,7 @@ from odsod_daemon.components.bench.tests.conftest import (
     config,
     write_audio,
 )
+from odsod_daemon.components.interactions.contract import browser_seconds
 from odsod_daemon.lib import clock, documents, paths, streams
 
 DATA_AUDIO = Path(__file__).parents[5] / "tests/testdata/audio"
@@ -1062,8 +1063,9 @@ def test_a_fold_hides_one_lines_speaking_and_restores_the_prior_state(
     )
 
     assert result.outcome == "ok"
-    # The browser's own event, the clear at line-1, and its state at the end.
-    assert seen["speaking"] == [["Alice"], [], ["Alice"]]
+    # Alice's own event is dropped inside the padded span; the clear starts it
+    # and her state comes back after it.
+    assert seen["speaking"] == [[], ["Alice"]]
     assert [line.masked for line in result.lines] == [True, False]
 
 
@@ -1119,7 +1121,7 @@ def test_the_run_saves_the_case_record_under_its_source_id(bench_root, monkeypat
 
     sandbox.run_diarization(setup, manifest, roots, stored)
 
-    path = sandbox.records_cache(roots, manifest.fingerprint) / f"{stored.id}.json"
+    path = sandbox.records_directory(roots, setup) / f"{stored.id}.json"
     saved = json.loads(path.read_text())
     assert saved["input"] == stored.source_id == "abc"
     assert saved["outcome"] == "ok"
@@ -1175,12 +1177,12 @@ def test_a_people_file_reads_the_records_of_its_records_from(bench_root):
         f"    - host: {stored.host}\n      interaction: other\n      cluster: c1\n"
     )
     setup = diarization_setup(people_file=str(people), records_from="s1")
-    fingerprint = sandbox.records_fingerprint(roots, setup)
-    assert fingerprint == setups.manifest(source, roots).fingerprint
+    directory = sandbox.records_source(roots, setup)
+    assert directory == sandbox.records_directory(roots, source)
     other = stored.model_copy(update={"id": "int-other", "source_id": "other"})
-    sandbox.save_case_record(roots, fingerprint, stored, {"outcome": "ok"})
+    sandbox.save_case_record(directory, stored, {"outcome": "ok"})
     sandbox.save_case_record(
-        roots, fingerprint, other, {"outcome": "ok", "clusters": {"c1": {}}}
+        directory, other, {"outcome": "ok", "clusters": {"c1": {}}}
     )
 
     sandbox._write_diarization_config(sandbox_base(bench_root), roots, setup, stored)
@@ -1239,7 +1241,7 @@ def test_masked_lines_score_in_their_own_rows(bench_root):
     )
     (directory / "reference_speakers.yaml").write_text("line-1: Alice\nline-2: Bob\n")
     cases.accept(roots, [stored.id], by="owner")
-    manifest = setups.manifest(interaction_setup(), roots)
+    manifest = setups.manifest(diarization_setup(mask="fold-1"), roots)
     result = BenchResult(
         setup=manifest,
         outcome="ok",
@@ -1267,6 +1269,205 @@ def test_masked_lines_score_in_their_own_rows(bench_root):
     assert rows[("cluster_accuracy", "masked")].score == 100.0
     assert next(row for row in built if row.measure == "diarize_rtf").lines is None
     assert "lines masked" in report.render([rows[("voiceprint_far", "masked")]])
+
+
+def test_masking_covers_the_padded_window_of_a_line():
+    """`browser_seconds` pads a line, so the mask pads its span the same way."""
+    start = clock.parse_iso("2026-12-03T09:00:00.000Z")
+    meeting = {
+        "kind": "meeting-start",
+        "platform": "meet",
+        "code": "abc",
+        "at": clock.iso(start - timedelta(seconds=5)),
+    }
+
+    def speaking(seconds: float, *names: str) -> dict[str, Any]:
+        return {
+            "kind": "speaking",
+            "platform": "meet",
+            "code": "abc",
+            "at": clock.iso(start + timedelta(seconds=seconds)),
+            "names": list(names),
+        }
+
+    first = {
+        "id": "line-1",
+        "start": clock.iso(start),
+        "end": clock.iso(start + timedelta(seconds=10)),
+    }
+    second = {
+        "id": "line-2",
+        "start": first["end"],
+        "end": clock.iso(start + timedelta(seconds=20)),
+    }
+    signals = [
+        meeting,
+        speaking(0, "Alice"),
+        speaking(4, "Bob"),
+        speaking(10, "Bob"),
+    ]
+    peek = cases.InteractionsPeek(speaker_pad_s=0.5)
+    span = (clock.parse_iso(first["start"]), clock.parse_iso(first["end"]))
+
+    masked = sandbox.mask_signals(signals, [span], 0.5)
+
+    assert browser_seconds(first, meeting, masked, peek) == {}
+    assert browser_seconds(second, meeting, masked, peek) == {
+        "Bob": pytest.approx(10.0)
+    }
+
+
+def test_masking_merges_spans_and_a_meeting_end_clears_the_restore():
+    start = clock.parse_iso("2026-12-03T09:00:00.000Z")
+
+    def event(kind: str, seconds: float, *names: str) -> dict[str, Any]:
+        return {
+            "kind": kind,
+            "platform": "meet",
+            "code": "abc",
+            "at": clock.iso(start + timedelta(seconds=seconds)),
+            "names": list(names),
+        }
+
+    signals = [
+        event("meeting-start", -5),
+        event("speaking", 1, "Alice"),
+        event("meeting-end", 3),
+    ]
+    spans = [
+        (start, start + timedelta(seconds=2)),
+        (start + timedelta(seconds=3), start + timedelta(seconds=4)),
+    ]
+
+    masked = sandbox.mask_signals(signals, spans, 0.5)
+
+    speaking = [record for record in masked if record["kind"] == "speaking"]
+    # The two spans merge, Alice's event is dropped, and the meeting's end
+    # leaves nothing to restore.
+    assert [record["names"] for record in speaking] == [[]]
+
+
+def test_the_record_key_ignores_the_matching_knobs(bench_root):
+    roots = paths.roots()
+
+    def setup(settings: dict, interactions: dict | None = None, mask: str = "none"):
+        return setups.Setup.model_validate(
+            {
+                "name": "s",
+                "kind": "diarization",
+                "cases": ["interaction"],
+                "diarization": {
+                    "mask": mask,
+                    "settings": settings,
+                    "interactions": interactions or {},
+                },
+            }
+        )
+
+    stage1 = setup({"cluster_threshold": 1.1})
+    stage2 = setup(
+        {"cluster_threshold": 1.1, "voiceprint_threshold": 0.7},
+        {"speaker_precedence": "cluster_vote"},
+        mask="fold-1",
+    )
+    assert sandbox.clustering_id(roots, stage1) == sandbox.clustering_id(roots, stage2)
+    retuned = setup({"cluster_threshold": 0.9})
+    assert sandbox.clustering_id(roots, retuned) != sandbox.clustering_id(roots, stage1)
+
+
+def records_setup(bench_root: Path, people: str) -> tuple[setups.Setup, Path]:
+    """A configured clustering setup and a later one that reads its records."""
+    source = setups.Setup.model_validate(
+        {
+            "name": "s1",
+            "kind": "diarization",
+            "cases": ["interaction"],
+            "diarization": {"settings": {}, "interactions": {}},
+        }
+    )
+    config(bench_root, {"bench": {"setups": [source.model_dump(mode="json")]}})
+    path = bench_root / "setup-people.yaml"
+    path.write_text(people)
+    setup = diarization_setup(people_file=str(path), records_from="s1")
+    return setup, sandbox.records_source(paths.roots(), setup)
+
+
+def test_a_people_file_without_records_dir_fails_the_case(bench_root):
+    stored = upsert_case(bench_root)
+    setup, _directory = records_setup(
+        bench_root,
+        "- name: Alice\n  voices:\n    - host: test-host\n"
+        "      interaction: other\n      cluster: c0\n",
+    )
+
+    result = sandbox.run_diarization(
+        setup, setups.manifest(setup, paths.roots()), paths.roots(), stored
+    )
+
+    assert result.outcome == "failed"
+    assert "no saved records" in (result.error or "")
+
+
+def test_a_missing_referenced_record_fails_the_case(bench_root):
+    stored = upsert_case(bench_root)
+    setup, directory = records_setup(
+        bench_root,
+        "- name: Alice\n  voices:\n    - host: test-host\n"
+        "      interaction: other\n      cluster: c0\n",
+    )
+    other = stored.model_copy(update={"id": "int-other", "source_id": "somebody"})
+    sandbox.save_case_record(directory, other, {"outcome": "ok"})
+
+    result = sandbox.run_diarization(
+        setup, setups.manifest(setup, paths.roots()), paths.roots(), stored
+    )
+
+    assert result.outcome == "failed"
+    assert "no record for test-host/other" in (result.error or "")
+
+
+def test_a_people_file_setup_copies_no_live_voices(bench_root):
+    roots = paths.roots()
+    stored = upsert_case(bench_root)
+    before = clock.parse_iso(stored.start) - timedelta(days=3)
+    streams.append(
+        streams.day_path(bench_root / "state/voices", before.date()),
+        {
+            "ts": clock.iso(),
+            "kind": "sample",
+            "name": "Alice",
+            "source": "signal",
+            "host": stored.host,
+            "start": clock.iso(before),
+            "end": clock.iso(before + timedelta(seconds=10)),
+            "duration_s": 10.0,
+            "setup": "x",
+            "embedding_b64": "AAAA",
+        },
+    )
+    setup, _directory = records_setup(bench_root, "- name: Alice\n")
+
+    sandbox._write_diarization_config(sandbox_base(bench_root), roots, setup, stored)
+
+    assert not list((bench_root / "sandbox/state/voices").glob("*.jsonl"))
+
+
+def test_the_runner_stores_the_enrolled_names(bench_root, monkeypatch):
+    stored = upsert_case(bench_root)
+    setup, _directory = records_setup(bench_root, "- name: Alice\n")
+    monkeypatch.setattr(sandbox, "call", fake_call([]))
+
+    summary = runner.run(paths.roots(), setup)
+
+    assert summary.ok == 1
+    written = json.loads(
+        (
+            cases.case_dir(paths.roots(), stored.id)
+            / "results"
+            / f"{summary.fingerprint}.json"
+        ).read_text()
+    )
+    assert written["known"] == ["Alice"]
 
 
 def test_a_meeting_end_soon_after_the_case_comes_along(bench_root):

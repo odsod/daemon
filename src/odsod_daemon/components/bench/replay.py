@@ -8,6 +8,7 @@ one the clusters that are clearly one person, the way the vault ingest writes
 
 from __future__ import annotations
 
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +26,9 @@ LEARN_SHARE = 0.8
 """The share of a cluster's reference time that one name must hold."""
 LEARN_S = 10.0
 """The reference time a cluster needs before the vault names it."""
+PLACEHOLDERS = {"Others", "Room"}
+"""The document's stand-ins for a voice nobody named (ADR-0028)."""
+SPEAKER = re.compile(r"speaker \d+", re.IGNORECASE)
 
 
 class Step(BaseModel):
@@ -97,14 +101,25 @@ def write_people(path: Path, entries: list[Person]) -> None:
     )
 
 
+def named(name: str | None, owner: set[str]) -> bool:
+    """A name that says who spoke, not a stand-in and not the owner."""
+    if name is None or name in PLACEHOLDERS or SPEAKER.fullmatch(name):
+        return False
+    return name.casefold() not in owner
+
+
 def step(
     roots: paths.Roots,
     case: BenchCase,
     result: sandbox.RunResult,
     truth: dict[str, str],
-    known: set[str],
+    owner: set[str],
 ) -> Step:
-    """The shares of the case's reference time: named, right and falsely named."""
+    """The shares of the case's reference time: named, right and falsely named.
+
+    ``named`` counts every line that carries a real name, so it is always
+    ``correct`` plus ``false_name``.
+    """
     seconds: dict[str, float] = {}
     for line in sandbox.case_lines(roots, case):
         if line["id"] not in truth:
@@ -114,27 +129,22 @@ def step(
         ).total_seconds()
     total = sum(seconds.values())
     produced = {line.id: line.name for line in result.lines}
+    found = {ident: produced.get(ident) for ident in seconds}
+    real = [ident for ident, name in found.items() if named(name, owner)]
 
     def share(seconds_sum: float) -> float:
         return 0.0 if total <= 0 else round(100 * seconds_sum / total, 2)
 
-    named = sum(
-        value for ident, value in seconds.items() if produced.get(ident) in known
-    )
-    correct = sum(
-        value for ident, value in seconds.items() if produced.get(ident) == truth[ident]
-    )
-    false = sum(
-        value
-        for ident, value in seconds.items()
-        if produced.get(ident) in known and produced.get(ident) != truth[ident]
-    )
     return Step(
         case=case.id,
         outcome=result.outcome,
-        named=share(named),
-        correct=share(correct),
-        false_name=share(false),
+        named=share(sum(seconds[ident] for ident in real)),
+        correct=share(
+            sum(seconds[ident] for ident in real if found[ident] == truth[ident])
+        ),
+        false_name=share(
+            sum(seconds[ident] for ident in real if found[ident] != truth[ident])
+        ),
         error=result.error,
     )
 
@@ -150,24 +160,36 @@ def run(roots: paths.Roots, setup: setups.Setup) -> Replay:
     if chosen_setup is None:
         raise ValueError("a replay needs a diarization setup")
     manifest = setups.manifest(setup, roots)
+    interactions = setups.interaction_settings(setup, roots)
+    owner = {
+        str(name).casefold()
+        for name in [
+            interactions.get("owner_name") or "",
+            *(interactions.get("owner_aliases") or []),
+        ]
+        if str(name)
+    }
     report = Replay(setup=setup.name)
     found: list[Learned] = []
     with tempfile.TemporaryDirectory(prefix="odsod-bench-replay-") as directory:
         path = Path(directory) / "people.yaml"
+        # Each step reads only what the earlier steps saved, never the live
+        # record cache of another run.
+        records = Path(directory) / "records"
         for case in chosen:
             write_people(path, people(found))
             current = setup.model_copy(
                 update={
                     "diarization": chosen_setup.model_copy(
-                        update={"people_file": str(path)}
+                        update={"people_file": str(path), "records_from": None}
                     )
                 }
             )
-            result = sandbox.run_diarization(current, manifest, roots, case)
-            truth = bench_cases.reference_speakers(roots, case)
-            report.steps.append(
-                step(roots, case, result, truth, {item.name for item in found})
+            result = sandbox.run_diarization(
+                current, manifest, roots, case, records=records
             )
+            truth = bench_cases.reference_speakers(roots, case)
+            report.steps.append(step(roots, case, result, truth, owner))
             found += learned(case, result, truth)
     return report
 

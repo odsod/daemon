@@ -85,6 +85,9 @@ class BenchResult(BaseModel):
     lines: list[ResultLine] = []
     diarize_ms: int | None = None
     seconds: float | None = None
+    # The people the setup enrolled, so the report scores with them later
+    # (ADR-0019 AC-4); None for a result that does not say.
+    known: list[str] | None = None
 
 
 class Review(BaseModel):

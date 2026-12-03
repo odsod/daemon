@@ -152,6 +152,9 @@ def setup_id(config: DiarizationConfig) -> str:
         "min_duration_on_s": config.min_duration_on_s,
         "min_duration_off_s": config.min_duration_off_s,
         "cluster_threshold": config.cluster_threshold,
+        "chunk_link_threshold": config.chunk_link_threshold,
+        "max_chunk_s": config.max_chunk_s,
+        "min_sample_s": config.min_sample_s,
     }
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
