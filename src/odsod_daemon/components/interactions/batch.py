@@ -20,7 +20,8 @@ from odsod_daemon.components.interactions.render import (
     metadata,
     render,
 )
-from odsod_daemon.lib import clock, documents, paths, streams
+from odsod_daemon.components.interactions.speakers import ROOM
+from odsod_daemon.lib import audio, clock, documents, paths, streams
 
 
 def gate(
@@ -57,7 +58,8 @@ def process(
     # Names with and without a slug, and with a `-2` suffix.
     prefix = filename(boundary.start, host, None, zone).removesuffix(".md")
     document = None
-    lines = collect(boundary, text, events, config)
+    recorder = audio.channels(roots.state) == ("mic",)
+    lines = collect(boundary, text, events, config, ROOM if recorder else None)
     count = sum(line["channel"] != "note" for line in lines)
     for path in sorted(directory.glob(prefix + "*.md")):
         meta = parse_front_matter(documents.read(path))

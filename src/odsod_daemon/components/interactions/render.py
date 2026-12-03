@@ -15,6 +15,7 @@ from odsod_daemon.components.interactions.contract import (
     InteractionDocument,
     MeetingInfo,
 )
+from odsod_daemon.components.interactions.speakers import ROOM
 from odsod_daemon.lib import clock
 
 
@@ -57,8 +58,9 @@ def metadata(
             and boundary.start <= at(meeting_event) <= boundary.end
         ):
             names.update(meeting_event.get("names", []))
-    # Labels, not people: unknown remote speech and the unset owner name.
-    names -= {"Others", InteractionsConfig.model_fields["owner_name"].default}
+    # Labels, not people: unknown remote speech, the room of a recorder, and
+    # the unset owner name.
+    names -= {"Others", ROOM, InteractionsConfig.model_fields["owner_name"].default}
     meeting = MeetingInfo.model_validate(boundary.meeting) if boundary.meeting else None
     return InteractionDocument(
         id=boundary.id,
