@@ -524,14 +524,14 @@ STATE_KINDS = {"meeting-start", "speaking", "participants"}
 def interaction_signals(source: paths.Roots, candidate: Candidate) -> list[dict]:
     """The browser's signals in the interaction's range (ADR-0014).
 
-    A meeting that opened before the interaction still holds its state, so
-    the last such record before the start comes along too; and the first
-    record after the end is what closes it, so an interaction that stops
-    before its meeting ends still has that end.
+    Each kind holds its state, so the last record of each kind before the
+    start comes along, unless its meeting ended before the start. The first
+    record after the end is what closes the range.
     """
     found: list[tuple[datetime, dict]] = []
-    held: dict[tuple[str, str], tuple[datetime, dict]] = {}
+    held: dict[tuple[str, str, str], tuple[datetime, dict]] = {}
     after: dict[tuple[str, str], tuple[datetime, dict]] = {}
+    before: dict[tuple[str, str], list[tuple[datetime, dict]]] = defaultdict(list)
     for record in streams.read_days(
         source.state / "events/signals", candidate.start.date(), candidate.end.date()
     ):
@@ -539,16 +539,32 @@ def interaction_signals(source: paths.Roots, candidate: Candidate) -> list[dict]
             moment = clock.parse_iso(record.get("at", record["ts"]))
         except KeyError, ValueError:
             continue
+        key = (str(record.get("platform")), str(record.get("code")))
         if candidate.start <= moment <= candidate.end:
             found.append((moment, record))
-        elif moment < candidate.start and record.get("kind") in STATE_KINDS:
-            key = (str(record.get("platform")), str(record.get("code")))
-            if key not in held or moment >= held[key][0]:
-                held[key] = (moment, record)
-        elif moment > candidate.end:
-            key = (str(record.get("platform")), str(record.get("code")))
-            if key not in after or moment < after[key][0]:
-                after[key] = (moment, record)
+        elif moment < candidate.start:
+            before[key].append((moment, record))
+        elif key not in after or moment < after[key][0]:
+            after[key] = (moment, record)
+    for key, records in before.items():
+        records.sort(key=lambda item: item[0])
+        closed = max(
+            (
+                moment
+                for moment, record in records
+                if record.get("kind") == "meeting-end"
+            ),
+            default=None,
+        )
+        for moment, record in records:
+            kind = str(record.get("kind"))
+            if kind not in STATE_KINDS:
+                continue
+            if closed is not None and moment < closed:
+                continue
+            slot = (*key, kind)
+            if slot not in held or moment >= held[slot][0]:
+                held[slot] = (moment, record)
     found += list(held.values())
     found += list(after.values())
     return [record for _moment, record in sorted(found, key=lambda item: item[0])]

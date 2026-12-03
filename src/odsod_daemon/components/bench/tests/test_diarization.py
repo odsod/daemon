@@ -259,6 +259,89 @@ def test_an_interaction_case_saves_lines_signals_and_the_draft_truth(bench_root)
     }
 
 
+def test_the_signals_of_a_meeting_before_the_case_all_come_along(bench_root):
+    """Each kind keeps its own last record; `speaking` must not hide the start."""
+    config(bench_root, {"bench": BENCH, "interactions": OWNER})
+    start = clock.utc_now().replace(microsecond=0) - timedelta(hours=2)
+    signals = bench_root / "state/events/signals"
+    for kind, names in (
+        ("meeting-start", None),
+        ("speaking", ["Alice"]),
+        ("participants", None),
+    ):
+        moment = start - timedelta(seconds=60)
+        record: dict[str, Any] = {
+            "ts": clock.iso(moment),
+            "at": clock.iso(moment),
+            "kind": kind,
+            "platform": "meet",
+            "code": "abc",
+        }
+        if names is not None:
+            record["names"] = names
+        streams.append(streams.day_path(signals, moment.date()), record)
+
+    candidate = cases.Candidate(
+        kind="interaction",
+        source_id="abc",
+        start=start,
+        end=start + timedelta(seconds=20),
+        channel=None,
+        language=None,
+        text="doc.md",
+        raw=False,
+        live=cases.Live(),
+        ts=clock.iso(),
+    )
+    found = cases.interaction_signals(paths.roots(), candidate)
+    assert [record["kind"] for record in found] == [
+        "meeting-start",
+        "speaking",
+        "participants",
+    ]
+
+
+def test_a_meeting_that_closed_before_the_case_holds_nothing(bench_root):
+    """A meeting-end before the start drops that meeting's earlier records."""
+    config(bench_root, {"bench": BENCH, "interactions": OWNER})
+    start = clock.utc_now().replace(microsecond=0) - timedelta(hours=2)
+    signals = bench_root / "state/events/signals"
+    for kind, seconds in (
+        ("meeting-start", -180),
+        ("speaking", -150),
+        ("meeting-end", -120),
+        ("speaking", -90),
+    ):
+        moment = start + timedelta(seconds=seconds)
+        record: dict[str, Any] = {
+            "ts": clock.iso(moment),
+            "at": clock.iso(moment),
+            "kind": kind,
+            "platform": "meet",
+            "code": "abc",
+        }
+        if kind == "speaking":
+            record["names"] = ["Alice"]
+        streams.append(streams.day_path(signals, moment.date()), record)
+
+    candidate = cases.Candidate(
+        kind="interaction",
+        source_id="abc",
+        start=start,
+        end=start + timedelta(seconds=20),
+        channel=None,
+        language=None,
+        text="doc.md",
+        raw=False,
+        live=cases.Live(),
+        ts=clock.iso(),
+    )
+    found = cases.interaction_signals(paths.roots(), candidate)
+    # The closed meeting's start is gone; the speaking after its end stays.
+    assert [record["kind"] for record in found] == ["speaking"]
+    assert found[0]["at"] == clock.iso(start - timedelta(seconds=90))
+
+
 def test_a_meeting_that_ends_after_the_range_still_closes_it(bench_root):
     """The first signal after the case is the one that ends its state."""
     config(bench_root, {"bench": BENCH, "interactions": OWNER})
@@ -625,6 +708,18 @@ def test_over_splitting_one_voice_does_not_score_100():
     # A line without a cluster is wrong, not a cluster of its own.
     loose = [line("Bob", "Others", None, seconds=1.0)]
     assert score.cluster_accuracy(loose, known) == pytest.approx(0.0)
+
+
+def test_under_splitting_keeps_one_speaker():
+    """One cluster and two unknown speakers must not raise (AC-22)."""
+    known = {"Alice"}
+    lines = [
+        line("Bob", "Speaker 1", "c0", seconds=10.0),
+        line("Carol", "Speaker 1", "c0", seconds=10.0),
+    ]
+    # One cluster can carry only one of the two voices.
+    assert score.cluster_accuracy(lines, known) == pytest.approx(0.5)
+    assert score.speaker_accuracy(lines, known) is None
 
 
 def test_the_assignment_pairs_clusters_one_to_one():
