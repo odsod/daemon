@@ -6,6 +6,11 @@ ships inside a ``.tar.bz2``, and one speaker embedding model. The spike
 measured the fp32 segmentation model; the archive's ``model.int8.onnx`` stays
 unmeasured.
 
+``setup_id`` covers the models and the clustering settings, so it identifies
+one record. ``embedding_id`` covers the embedding model only, because that is
+what makes two voice samples comparable (ADR-0028): the owner bench may retune
+``cluster_threshold`` without throwing the harvested voices away.
+
 A version bump is a pull request that edits this file.
 """
 
@@ -17,6 +22,7 @@ import json
 import shutil
 import tarfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from odsod_daemon.components.diarization.config import DiarizationConfig
@@ -25,23 +31,47 @@ from odsod_daemon.lib.download import Pin
 
 RELEASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 
-# The upstream tag for the embedding assets really is spelled
-# "speaker-recongition-models" (missing "n").
-SEGMENTATION = Pin(
-    name="sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
-    url=f"{RELEASE}/speaker-segmentation-models"
-    "/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
-    sha256="24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
-    size=6_958_444,
-)
-# Inside the archive, next to model.int8.onnx.
-SEGMENTATION_FILE = "model.onnx"
-SEGMENTATION_SHA256 = "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079"
-SEGMENTATION_SIZE = 5_992_913
 
-# Keyed by ``diarization.embedding_model``.
-EMBEDDING: dict[str, Pin] = {
-    "campplus": Pin(
+@dataclass(frozen=True)
+class Model:
+    """One pinned ONNX file: the download that carries it, and what it must be.
+
+    ``file`` is the pin's own name for a bare download, and the ONNX name
+    inside the archive for a packed one.
+    """
+
+    pin: Pin
+    file: str
+    sha256: str
+    size: int
+
+
+def _bare(name: str, url: str, sha256: str, size: int) -> Model:
+    """A model that is downloaded as its own ONNX file."""
+    return Model(pin=Pin(name, url, sha256, size), file=name, sha256=sha256, size=size)
+
+
+# Keyed by ``diarization.segmentation_model``. The archive's ONNX is stored as
+# model.onnx, so only one segmentation model can be installed at a time.
+SEGMENTATION: dict[str, Model] = {
+    "pyannote-segmentation-3.0": Model(
+        pin=Pin(
+            name="sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+            url=f"{RELEASE}/speaker-segmentation-models"
+            "/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+            sha256="24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
+            size=6_958_444,
+        ),
+        file="model.onnx",
+        sha256="220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+        size=5_992_913,
+    ),
+}
+
+# Keyed by ``diarization.embedding_model``. The upstream tag for these assets
+# really is spelled "speaker-recongition-models" (missing "n").
+EMBEDDING: dict[str, Model] = {
+    "campplus": _bare(
         name="3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
         url=f"{RELEASE}/speaker-recongition-models"
         "/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
@@ -66,44 +96,62 @@ def directory(roots: paths.Roots | None = None) -> Path:
     return (roots or paths.roots()).state / "models" / NAME
 
 
-def segmentation_file(directory: Path) -> Path:
-    return directory / SEGMENTATION_FILE
+def segmentation_model(key: str) -> Model:
+    model = SEGMENTATION.get(key)
+    if model is None:
+        raise MissingModel(
+            f"no pinned segmentation model {key!r};"
+            f" pinned: {', '.join(sorted(SEGMENTATION))}"
+        )
+    return model
 
 
-def embedding_pin(key: str) -> Pin:
-    pin = EMBEDDING.get(key)
-    if pin is None:
+def embedding_model(key: str) -> Model:
+    model = EMBEDDING.get(key)
+    if model is None:
         raise MissingModel(
             f"no pinned embedding model {key!r}; pinned: {', '.join(sorted(EMBEDDING))}"
         )
-    return pin
+    return model
+
+
+def segmentation_file(directory: Path, key: str) -> Path:
+    return directory / segmentation_model(key).file
 
 
 def embedding_file(directory: Path, key: str) -> Path:
-    return directory / embedding_pin(key).name
+    return directory / embedding_model(key).file
 
 
-def ready(directory: Path, key: str) -> bool:
-    """Both files are in place. Does not read them."""
-    unpacked = segmentation_file(directory)
-    return (
-        unpacked.is_file()
-        and unpacked.stat().st_size == SEGMENTATION_SIZE
-        and download.present(directory, embedding_pin(key))
-    )
+def intact(path: Path, model: Model) -> bool:
+    """The file is there with its pinned size. The hash was checked on write."""
+    return path.is_file() and path.stat().st_size == model.size
+
+
+def ready(directory: Path, config: DiarizationConfig) -> bool:
+    """Both models are in place. Does not read them."""
+    return intact(
+        segmentation_file(directory, config.segmentation_model),
+        segmentation_model(config.segmentation_model),
+    ) and download.present(directory, embedding_model(config.embedding_model).pin)
 
 
 def setup_id(config: DiarizationConfig) -> str:
-    """Fingerprint of the models and settings that shape a record."""
-    pin = EMBEDDING.get(config.embedding_model)
+    """Fingerprint of the models and the settings that shape one record."""
     value = {
-        "segmentation": SEGMENTATION_SHA256,
-        "embedding": config.embedding_model,
-        "embedding_sha256": pin.sha256 if pin is not None else None,
+        "segmentation": config.segmentation_model,
+        "embedding": embedding_id(config),
         "min_duration_on_s": config.min_duration_on_s,
         "min_duration_off_s": config.min_duration_off_s,
         "cluster_threshold": config.cluster_threshold,
     }
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def embedding_id(config: DiarizationConfig) -> str:
+    """Fingerprint of the embedding model alone, for samples and references."""
+    pin = embedding_model(config.embedding_model).pin
+    value = {"embedding": config.embedding_model, "sha256": pin.sha256}
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
@@ -115,14 +163,15 @@ def fetch(directory: Path, pin: Pin, progress: Callable[[str], None]) -> None:
         raise SetupError(str(error)) from error
 
 
-def unpack(directory: Path, progress: Callable[[str], None]) -> None:
-    """Take ``model.onnx`` out of the pinned archive, check it, keep it."""
-    tarball = directory / SEGMENTATION.name
+def unpack(directory: Path, key: str, progress: Callable[[str], None]) -> None:
+    """Take the ONNX out of the pinned archive, check it, keep it."""
+    model = segmentation_model(key)
+    tarball = directory / model.pin.name
     if not tarball.is_file():
         raise SetupError(f"{tarball}: file not found")
-    staging = directory / f".{SEGMENTATION_FILE}.part"
+    staging = directory / f".{model.file}.part"
     staging.unlink(missing_ok=True)
-    progress(f"unpacking {SEGMENTATION_FILE}")
+    progress(f"unpacking {model.file}")
     try:
         with tarfile.open(tarball, "r:bz2") as archive:
             # The archive has one top directory; take the fp32 model only.
@@ -130,12 +179,12 @@ def unpack(directory: Path, progress: Callable[[str], None]) -> None:
                 (
                     item
                     for item in archive.getmembers()
-                    if item.isfile() and item.name.endswith(f"/{SEGMENTATION_FILE}")
+                    if item.isfile() and item.name.endswith(f"/{model.file}")
                 ),
                 None,
             )
             if member is None:
-                raise SetupError(f"{tarball.name}: no {SEGMENTATION_FILE}")
+                raise SetupError(f"{tarball.name}: no {model.file}")
             source = archive.extractfile(member)
             if source is None:
                 raise SetupError(f"{tarball.name}: cannot read {member.name}")
@@ -144,34 +193,32 @@ def unpack(directory: Path, progress: Callable[[str], None]) -> None:
     except (tarfile.TarError, OSError) as error:
         staging.unlink(missing_ok=True)
         raise SetupError(f"{tarball.name}: {error}") from error
-    if (
-        staging.stat().st_size != SEGMENTATION_SIZE
-        or download.sha256(staging) != SEGMENTATION_SHA256
-    ):
+    if staging.stat().st_size != model.size or download.sha256(staging) != model.sha256:
         staging.unlink(missing_ok=True)
-        raise SetupError(f"{tarball.name}: {SEGMENTATION_FILE} does not match the pin")
-    staging.replace(segmentation_file(directory))
+        raise SetupError(f"{tarball.name}: {model.file} does not match the pin")
+    staging.replace(segmentation_file(directory, key))
     # The unpacked model is the pin from now on; the archive is 7 MB again.
     tarball.unlink(missing_ok=True)
 
 
 def ensure(
     directory: Path,
-    key: str,
+    config: DiarizationConfig,
     progress: Callable[[str], None] = print,
 ) -> list[str]:
     """Make both models ready. Idempotent; return what changed."""
-    embedding = embedding_pin(key)
+    segmentation = segmentation_model(config.segmentation_model)
+    embedding = embedding_model(config.embedding_model)
     directory.mkdir(parents=True, exist_ok=True)
     changes: list[str] = []
-    unpacked = segmentation_file(directory)
-    if not (unpacked.is_file() and unpacked.stat().st_size == SEGMENTATION_SIZE):
-        if not download.present(directory, SEGMENTATION):
-            fetch(directory, SEGMENTATION, progress)
-            changes.append(f"downloaded {SEGMENTATION.name}")
-        unpack(directory, progress)
-        changes.append(f"unpacked {SEGMENTATION_FILE}")
-    if not download.present(directory, embedding):
-        fetch(directory, embedding, progress)
-        changes.append(f"downloaded {embedding.name}")
+    unpacked = segmentation_file(directory, config.segmentation_model)
+    if not intact(unpacked, segmentation):
+        if not download.present(directory, segmentation.pin):
+            fetch(directory, segmentation.pin, progress)
+            changes.append(f"downloaded {segmentation.pin.name}")
+        unpack(directory, config.segmentation_model, progress)
+        changes.append(f"unpacked {segmentation.file}")
+    if not download.present(directory, embedding.pin):
+        fetch(directory, embedding.pin, progress)
+        changes.append(f"downloaded {embedding.pin.name}")
     return changes

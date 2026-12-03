@@ -9,12 +9,16 @@ import numpy as np
 from typer.testing import CliRunner
 
 from odsod_daemon.cli import app
-from odsod_daemon.components.diarization import models, pipeline
+from odsod_daemon.components.diarization import models, voices
 from odsod_daemon.components.diarization.config import DiarizationConfig
-from odsod_daemon.components.diarization.tests.helpers import HOST, START, stamp
+from odsod_daemon.components.diarization.tests.helpers import (
+    HOST,
+    START,
+    stamp,
+)
 from odsod_daemon.lib import streams
 
-SETUP = models.setup_id(DiarizationConfig())
+EMBEDDING = models.embedding_id(DiarizationConfig())
 
 
 def invoke(*args: str):
@@ -35,8 +39,8 @@ def write_sample(
             "start": stamp(),
             "end": stamp(seconds),
             "duration_s": seconds,
-            "setup": SETUP,
-            "embedding_b64": pipeline.encode(np.array([1.0, 0.0])),
+            "setup": EMBEDDING,
+            "embedding_b64": voices.encode(np.array([1.0, 0.0])),
             "input": f"{name}-{source}-{seconds}",
         },
     )
@@ -82,7 +86,7 @@ def test_voices_forget_removes_every_sample_of_one_name(root):
     result = invoke("voices", "forget", "Alice")
     assert result.exit_code == 0, result.output
     assert "Alice: forgot 2 samples" in result.output
-    assert [sample.name for sample in pipeline.voice_samples()] == ["Bob"]
+    assert [sample.name for sample in voices.voice_samples()] == ["Bob"]
 
     again = invoke("voices", "forget", "Alice", "--json")
     assert json.loads(again.output) == {"name": "Alice", "removed": 0}
@@ -92,6 +96,28 @@ def test_voices_list_is_empty_without_samples(root):
     result = invoke("voices", "list")
     assert result.exit_code == 0
     assert result.output.strip() == "no voice samples"
+
+
+def test_diarize_setup_keeps_progress_off_stdout(root, monkeypatch):
+    """--json owns stdout; the download chatter goes to stderr."""
+    monkeypatch.setattr(
+        models,
+        "ensure",
+        lambda directory, settings, progress: (
+            progress("downloading model.tar.bz2") or ["downloaded model.tar.bz2"]
+        ),
+    )
+    monkeypatch.setattr(models, "ready", lambda directory, settings: True)
+
+    result = invoke("diarize", "setup", "--json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {
+        "directory": str(root / "state/models/diarization"),
+        "ready": True,
+        "changes": ["downloaded model.tar.bz2"],
+    }
+    assert "downloading" not in result.stdout
+    assert "downloading" in result.stderr
 
 
 def test_diarize_setup_check_reports_missing_models(root):
@@ -149,6 +175,33 @@ def test_diarize_run_exits_non_zero_on_a_failed_record(root):
     assert record["error"] is not None
     assert record["input"] == "i1" and record["channel"] == "mic"
     assert record["start"] == stamp() and record["end"] == stamp(10)
+
+
+def test_diarize_run_takes_repeated_owner_aliases(root):
+    result = invoke(
+        "diarize",
+        "run",
+        "--host",
+        HOST,
+        "--id",
+        "i1",
+        "--channel",
+        "mic",
+        "--start",
+        stamp(),
+        "--end",
+        stamp(10),
+        "--owner",
+        "Oscar",
+        "--owner-alias",
+        "Oscar Tile",
+        "--owner-alias",
+        "O. S.",
+        "--json",
+    )
+    # No models here, so the run fails, but both flags parsed.
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["outcome"] == "failed"
 
 
 def test_config_check_validates_people_yaml(root):

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 import typer
 from pydantic import BaseModel, Field
 
-from odsod_daemon.components.diarization import models, pipeline
+from odsod_daemon.components.diarization import models, pipeline, voices
 from odsod_daemon.components.diarization.config import DiarizationConfig
 from odsod_daemon.components.diarization.contract import DiarizationRecord
 from odsod_daemon.lib import cli as output
@@ -81,10 +83,13 @@ def setup_command(
     changes: list[str] = []
     try:
         if not check:
-            changes = models.ensure(directory, settings.embedding_model, typer.echo)
+            # Progress goes to stderr: --json owns stdout.
+            changes = models.ensure(
+                directory, settings, lambda text: typer.echo(text, err=True)
+            )
         result = SetupResult(
             directory=str(directory),
-            ready=models.ready(directory, settings.embedding_model),
+            ready=models.ready(directory, settings),
             changes=changes,
         )
     except models.SetupError as error:
@@ -105,6 +110,13 @@ def run_command(
     owner: str = typer.Option(
         "", "--owner", help="The owner's name, for their dictation clips."
     ),
+    owner_alias: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--owner-alias",
+            help="Another name the browser shows for the owner. Repeatable.",
+        ),
+    ] = None,
     as_json: bool = typer.Option(False, "--json", help="Print one JSON document."),
 ) -> None:
     """Diarize one interaction channel and append its record."""
@@ -118,6 +130,7 @@ def run_command(
             start=clock.parse_iso(start),
             end=clock.parse_iso(end),
             owner=owner,
+            owner_aliases=owner_alias or (),
         )
     except ValueError as error:
         typer.echo(str(error), err=True)
@@ -133,7 +146,7 @@ def list_command(
 ) -> None:
     """Print each name with its sample counts and seconds per source."""
     rows: dict[str, VoiceRow] = {}
-    for sample in pipeline.voice_samples():
+    for sample in voices.voice_samples():
         row = rows.setdefault(sample.name, VoiceRow(name=sample.name))
         if sample.source == "owner":
             row.owner_samples += 1
@@ -151,7 +164,7 @@ def forget_command(
     as_json: bool = typer.Option(False, "--json", help="Print one JSON document."),
 ) -> None:
     """Delete every stored sample of one name."""
-    result = ForgotResult(name=name, removed=pipeline.forget(name))
+    result = ForgotResult(name=name, removed=voices.forget(name))
     output.emit(
         result,
         as_json=as_json,

@@ -49,10 +49,11 @@ def write_audio(
     channel: str,
     start: datetime,
     pcm: np.ndarray,
+    state: Path | None = None,
 ) -> None:
     """Place PCM at ``start`` in its hour file, zero padded before it."""
     offset = round((start - audio.hour_start(start)).total_seconds() * SECOND) * 2
-    path = audio.hour_file(root / "state", channel, start)
+    path = audio.hour_file(state or root / "state", channel, start)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = bytearray(path.read_bytes()) if path.is_file() else bytearray()
     if len(data) < offset:
@@ -103,6 +104,32 @@ def speaking(seconds: float, *names: str, start: datetime = START) -> dict:
         "platform": "meet",
         "code": "abc",
         "names": list(names),
+        "at": clock.iso(at),
+    }
+
+
+def write_people(
+    root: Path,
+    name: str,
+    interaction: str = "earlier-interaction",
+    cluster: str = "c0",
+    host: str = HOST,
+) -> None:
+    """One ``people.yaml`` entry that points at a cluster of a record."""
+    (root / "config/people.yaml").write_text(
+        f"- name: {name}\n  voices:\n"
+        f"    - host: {host}\n      interaction: {interaction}\n"
+        f"      cluster: {cluster}\n"
+    )
+
+
+def meeting_end(seconds: float, start: datetime = START) -> dict:
+    at = start + timedelta(seconds=seconds)
+    return {
+        "ts": clock.iso(at),
+        "kind": "meeting-end",
+        "platform": "meet",
+        "code": "abc",
         "at": clock.iso(at),
     }
 
