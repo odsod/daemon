@@ -214,8 +214,10 @@ In the recorder's host root on the base, by `place`:
   zone (the recorder's clock has no zone). With no birth time, start =
   modified - length and `paused` is false. Length from the WAV header
   (frames / rate), or `ffprobe` for MP3. `paused` when
-  `modified - (start + length) > 5 s`: the audio after the pause is
-  placed early by that gap. This is a known limit, not a fault.
+  `modified - (start + length) > 10 s`: the audio after the pause is
+  placed early by that gap. This is a known limit, not a fault. The
+  recorder closes a file up to 6 s after its last sample with no pause
+  (2 s FAT modified times), so a shorter limit flags every file.
 
 #### Run, on the host with the recorder
 
