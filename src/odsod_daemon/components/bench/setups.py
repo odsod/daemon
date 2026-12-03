@@ -62,6 +62,8 @@ class DiarizationSetup(BaseModel):
     mask: Literal["none", "fold-1", "fold-2", "all"] = "none"
     # A `people.yaml` of the setup's own, in place of the host's (bench replay).
     people_file: str | None = None
+    # The setup whose saved records a `people_file` reference points at.
+    records_from: str | None = None
 
 
 class Setup(BaseModel):
@@ -81,6 +83,10 @@ class Setup(BaseModel):
                 raise ValueError("a diarization setup needs its diarization section")
             if "interaction" not in self.cases:
                 raise ValueError("a diarization setup runs interaction cases")
+            # A reference names a cluster of the setup that clustered the audio,
+            # so its records must come from that setup (ADR-0028).
+            if self.diarization.people_file and not self.diarization.records_from:
+                raise ValueError("a people_file needs records_from")
         elif self.asr is None:
             raise ValueError("an asr or pipeline setup needs its asr section")
         return self
@@ -256,11 +262,13 @@ def manifest(setup: Setup, roots: paths.Roots) -> SetupManifest:
     """The full setup manifest, with the fingerprint over every field but name."""
     settings: dict[str, Any]
     if setup.kind == "diarization":
+        chosen = setup.diarization
         model = diarization_model(setup, roots)
         settings = {
             "diarization": diarization_settings(setup, roots),
             "interactions": interaction_settings(setup, roots),
-            "mask": setup.diarization.mask if setup.diarization else "none",
+            "mask": "none" if chosen is None else chosen.mask,
+            "records_from": None if chosen is None else chosen.records_from,
         }
     else:
         asr = setup.asr
