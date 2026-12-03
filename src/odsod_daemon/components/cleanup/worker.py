@@ -30,7 +30,8 @@ async def cleanup(
     terms = glossary.terms(entries)
     system, digest = prompt.render(dic, speech, terms)
     heard = record.get("text") or ""
-    source = filters.fillers(heard) if dic else heard
+    # Before the LLM: a reply without the loop would fail the length guard.
+    source = filters.loops(filters.fillers(heard) if dic else heard)
     result = TextRecord(
         ts=clock.iso(),
         input=record["input"],
@@ -112,8 +113,6 @@ async def cleanup(
                 result.raw, result.raw_reason, result.text = True, why, source
             else:
                 result.text = reply
-                if reply != heard:
-                    result.heard = heard
     except TimeoutError, HostUnavailable:
         if not dic:
             raise
@@ -123,6 +122,8 @@ async def cleanup(
     finally:
         if owned:
             await client.aclose()
+    if result.text and result.text != heard:
+        result.heard = heard
     result.ts = clock.iso()
     result.ms = round((clock.monotonic() - began) * 1000)
     return result

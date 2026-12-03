@@ -445,3 +445,62 @@ async def test_a_lane_makes_one_llama_client_for_many_items(temp_root, monkeypat
         )
     await lane(Speech(), False, once=True)
     assert len(created) == 1
+
+
+LOOP_EN = (
+    "and the same with all of them.\n"
+    + (" We are all coming to the same place.\n" * 5)
+    + " We are al"
+)
+LOOP_SV = (
+    "Ja, vi har haft en del av dem. Vi har haft en del av dom.\n"
+    + (" Vi har haft en del av dom. Vi har haft en del av dom.\n" * 3)
+    + " Du kan ta de där."
+)
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        (
+            LOOP_EN,
+            "and the same with all of them.\n We are all coming to the same place.",
+        ),
+        (
+            LOOP_SV,
+            "Ja, vi har haft en del av dem. Vi har haft en del av dom.\n"
+            " Du kan ta de där.",
+        ),
+        ("Det är bra, bra, bra, bra, bra att du kom.", "Det är bra att du kom."),
+        ("Hej hej hej hej.", "Hej."),
+        ("No no, not that one.", "No no, not that one."),
+        ("Yeah, yeah, yeah.", "Yeah, yeah, yeah."),
+        ("I said it. I said it. Then we left.", "I said it. I said it. Then we left."),
+        (
+            "Nu har vi en liten avslutning. Vi kommer att börja med en avslutning."
+            " Vi kommer att börja med en avslutning. Vi kommer att börja med en"
+            " avslutning.",
+            "Nu har vi en liten avslutning. Vi kommer att börja med en avslutning.",
+        ),
+        ("Ja okej. Absolut. Ja.", "Ja okej. Absolut. Ja."),
+        ("", ""),
+    ],
+)
+def test_loops_collapse_to_one_copy(text, expected):
+    assert filters.loops(text) == expected
+
+
+async def test_ambient_loops_are_cut_before_the_llm(temp_root, monkeypatch):
+    """The LLM sees one copy, so the length guard keeps its reply."""
+    setup_audio(temp_root)
+    sent = []
+
+    async def complete(self, messages, **kwargs):
+        sent.append(messages[-1]["content"])
+        return "And the same with all of them. We are all coming to the same place."
+
+    monkeypatch.setattr(inference.LlamaClient, "complete", complete)
+    result = await cleanup(asr("mic", LOOP_EN), Speech(), Host("llama"), once=True)
+    assert sent[0].count("same place") == 1
+    assert result.raw is False and (result.text or "").count("same place") == 1
+    assert result.heard == LOOP_EN
