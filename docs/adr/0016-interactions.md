@@ -6,7 +6,7 @@ Proposed
 
 ## Date
 
-2026-11-23. Changed 2026-11-25: no LLM summary.
+2026-11-23. Changed 2026-11-25: no LLM summary. Changed 2026-12-03: speaker diarization and voiceprints ([ADR-0028](0028-diarization.md)).
 
 ## Context
 
@@ -17,7 +17,8 @@ Proposed
   (ADR-0002, principle 10). The batch pass adds names with full context,
   hours later if need be.
 - Meeting names come from the browser's speaking indicator (ADR-0014).
-  Other voices are "Others". Diarization is cut from v1 (ADR-0002).
+  Other voices were "Others" or "Room" in v1. [ADR-0028](0028-diarization.md)
+  adds speaker diarization and voiceprints before render.
 - The brain vault agent reads every raw interaction document and writes
   its own title and summary with a frontier model. A daemon summary from
   the local LLM is duplicate work by a weaker model. Bench (2026-11-25):
@@ -40,8 +41,9 @@ Proposed
   named speakers and notes inline, or skip it when it holds almost no
   speech and no note.
 - PRD: `interactions` (AC-1 to AC-3, AC-8, AC-11 to AC-13, AC-15 to
-  AC-17; AC-4 is bench, AC-14 is manual). Also `dictation` AC-24 and
-  `health-and-control` (the Warning for documents that wait over 24 h).
+  AC-21, AC-24; AC-4, AC-22 and AC-23 are bench, AC-14 is manual). Also
+  `dictation` AC-24 and `health-and-control` (the Warning for documents
+  that wait over 24 h).
 
 ### Components
 
@@ -63,7 +65,7 @@ Proposed
 | `state/interactions/<day>.jsonl`                                     | Stream   |
 | `state/documents/interactions/<local-day>-<HHMM>-<host>[-<slug>].md` | Document |
 | `state/finished/interactions/<day>.jsonl`                            | Stream   |
-| `run/health/pipeline.json`, code `interactions-waiting`              | Document |
+| `run/health/pipeline.json`, codes `interactions-waiting`, `diarization-unavailable` | Document |
 
 #### `interactions/` record
 
@@ -112,6 +114,12 @@ calendar:
     - Bob Example
     - Owner Name
 title: Weekly sync
+diarization:
+  c0:
+    label: Alice Example
+    name: Alice Example
+    score: 0.78
+    source: vault
 ---
 
 # Weekly sync
@@ -119,20 +127,26 @@ title: Weekly sync
 ## Transcript
 
 [15:00:05] **Owner Name:** Shall we start with the migration? <!-- id:mic-20261122T140005.000Z -->
-[15:00:12] **Alice Example:** Yes. The partitions cause gaps. <!-- id:sys-20261122T140012.000Z heard: Yes. The partition is called gaps. -->
+[15:00:12] **Alice Example:** Yes. The partitions cause gaps. <!-- id:sys-20261122T140012.000Z spk:c0 heard: Yes. The partition is called gaps. -->
 [15:03:40] 📝 **Note:** check the CDC lag numbers
 ```
 
 - Each speech line ends with an HTML comment, hidden when rendered: the
-  utterance ID (`odsodctl audio play <id>`, ADR-0011), and `heard:` with
+  utterance ID (`odsodctl audio play <id>`, ADR-0011), `spk:<cluster>`
+  when diarization assigned a cluster to the line
+  ([ADR-0028](0028-diarization.md)), and `heard:` with
   the ASR text when cleanup changed the line (the `heard` field of the
   `text` record, ADR-0012). `--` in that text becomes `- -`, so the comment
   stays valid.
+- `diarization:` in front matter holds `c0 -> {label, name, score, source}`
+  for each cluster when diarization ran, so the vault ingest agent can add
+  references to `people.yaml` ([ADR-0028](0028-diarization.md)). Omitted
+  when diarization is disabled or did not produce clusters.
 - `meeting` is null outside a meeting, else only `platform`, `code` and
   `title` (no raw event fields). `participants` holds every speaker name
   of the lines and every name from the meeting's `participants` and
-  `speaking` records in the range. The labels `Others`, `Room` and the
-  unset owner name (`Owner`) are not people, so they are left out.
+  `speaking` records in the range. The labels `Speaker N`, `Others`, `Room`
+  and the unset owner name (`Owner`) are not people, so they are left out.
 - `calendar` is the matched calendar event (ADR-0025 "Matching"), or
   null: `source`, `title`, `start` and `end` (local, as the other times),
   and `attendees`. `participants` stays the list of people seen in the
@@ -186,7 +200,8 @@ title: Weekly sync
 | `events/user/`          | `note` (`text`), `pin`                                                                                          |
 | `events/calendar/`      | `event`, all fields (ADR-0025). Always from the base's own root, also for a satellite host root (ADR-0024)      |
 | `events/capture/`       | `start` (`prev_end`, `audio_start`), `gap` (`start`, `end`), `stop`: recording-off ranges count as covered      |
-| `config/`               | section `interactions`, `common`                                                                                |
+| `diarization/`          | `input`, `outcome`, `segments`, `clusters` through `diarization.contract` ([ADR-0028](0028-diarization.md))     |
+| `config/`               | sections `interactions`, `diarization` (`enabled`, `timeout_s`, `max_attempts`), `common`                       |
 | Its own outputs         | `interactions/` for done IDs; `finished/interactions/` and `documents/interactions/` front matter after a crash |
 
 - Interactions reads no audio. Boundaries come from times only (ADR-0005,
@@ -287,22 +302,40 @@ of the pending window, 14 days).
    (0.6), with `lib.textmatch.overlap`, the same function and rule as the
    transcript (ADR-0015, Echo). Here all `sys` text is known, so nothing
    waits.
-4. **Speakers.**
-   - `mic`: `owner_name`; "Room" on a recorder root (ADR-0026).
-   - `sys`: build intervals per name from the meeting's `speaking` records:
-     a name speaks from the record's `at` until the next record without
-     it. Remove the owner (`owner_name` and `owner_aliases`; the owner's
-     tile speaks when mic bleed or the owner speaks). Widen the line's
-     range by `speaker_pad_s` (0.5 s). The name with the largest overlap
-     wins. No overlap, or no meeting: "Others".
-   - Bench measures this rule (`interactions` AC-4). A wrong name never
-     stops a document.
-5. **Skip.** At most `skip_max_lines` (3) speech lines and no note line:
+4. **Skip.** At most `skip_max_lines` (3) speech lines and no note line:
    `skipped`, with no document. Any note, or more speech lines: always a
    document. The rule is deterministic, so a restart gives the same
    outcome. `interactions` AC-17.
-6. **Write** the document, then the `finished` record, then the
-   `interactions/` record (ADR-0003 order).
+5. **Diarize (optional).** When `diarization.enabled` is true and no
+   `diarization/` record exists for this interaction ID, run
+   `odsodctl diarize run --host <h> --id <id> --channel <mic|sys> --start
+   <iso> --end <iso>` as an async child process (`os.nice(10)`, shared
+   `asyncio.Semaphore(1)` across host roots, `timeout_s`, `max_attempts`).
+   Recorder roots diarize `mic`; desktop roots diarize `sys`. A crash after
+   the record and before the document reuses the record without running
+   diarization again. Read the record through `diarization.contract`
+   ([ADR-0028](0028-diarization.md)).
+6. **Speakers (`speakers.py`, pure).**
+   - Desktop `mic`: `owner_name`.
+   - Recorder `mic`: the overlapping diarization cluster, padded 0.2 s with
+     a nearest turn within 1 s. The line gets the cluster's name, or
+     `Speaker N`, or "Room" if diarization did not run.
+   - Desktop `sys`: build intervals per name from the meeting's `speaking`
+     records (remove `owner_name` and `owner_aliases`, widen the line's
+     range by `speaker_pad_s` 0.5 s, largest overlap wins). Combine with
+     diarization using `speaker_precedence`:
+     - `signals_first` (default until bench decides): browser name, then
+       voiceprint, then `Speaker N`, then "Others".
+     - `voiceprint_first`: voiceprint, then browser name, then `Speaker N`,
+       then "Others".
+     - `cluster_vote`: a cluster takes a browser name when that name covers
+       at least 60% of the cluster's browser-covered time. Otherwise it
+       takes the voiceprint, then `Speaker N`, then "Others".
+   - Bench measures these rules (`interactions` AC-4, AC-22, AC-23). A
+     missing or wrong name never stops a document.
+7. **Write** the document, then the `finished` record, then the
+   `interactions/` record (ADR-0003 order). Each document is published
+   once, after diarization.
 
 #### Timing
 
@@ -327,7 +360,9 @@ of the pending window, 14 days).
 | Bad front matter in an own document, bad meeting record | A `failed` record at once; no retry: the same inputs fail again | none                                          |
 | A pending interaction ended over 24 h ago               | Reports the Warning with the count and the oldest end           | `interactions-waiting`                        |
 | Crash between document and records                      | Step 1 finds the document and writes the missing records        | none                                          |
-| No signals (Chrome off, no indicator)                   | `sys` lines are "Others"; `meeting` may be null                 | none (signals reports)                        |
+| No signals (Chrome off, no indicator)                   | `sys` lines use diarization or "Others"; `meeting` may be null  | none (signals reports)                        |
+| Diarization fails, times out, or extra/models missing   | Retries `max_attempts`, then publishes with fallback names      | `diarization-unavailable`                     |
+| Diarization audio expired                               | Publishes with fallback names                                   | none                                          |
 | Unexpected exception                                    | Ends the pipeline; systemd restarts it (ADR-0004)               | none                                          |
 
 - `interactions-waiting` message: "N interaction documents waiting since
@@ -353,10 +388,16 @@ Section `interactions`:
     "waiting_warn_h": 24,
     "calendar_min_overlap": 0.5,
     "calendar_min_s": 300,
-    "calendar_max_event_h": 4
+    "calendar_max_event_h": 4,
+    "speaker_precedence": "signals_first"
   }
 }
 ```
+
+- `speaker_precedence` sets how `sys` lines combine browser speaking
+  signals with diarization (`signals_first`, `voiceprint_first` or
+  `cluster_vote`). Default is `signals_first` until bench decides
+  ([ADR-0028](0028-diarization.md)).
 
 - `meeting_cutoffs` maps a meeting code to a cutoff in seconds, such as
   `{"abc-defg-hij": 60}` for the permanent call.
@@ -445,11 +486,13 @@ Component tests use a temp state root, a fake clock and JSONL inputs.
   meeting or a calendar event, until the brain vault agent runs.
 - A calendar event that changes after the document is written does not
   change the document. Documents never change (ADR-0003).
-- Speaker names exist only inside Meet and Teams meetings with a working
-  indicator. All else is the owner and "Others".
+- With `diarization.enabled` false, interactions runs no diarization and
+  output is byte-identical. With `diarization.enabled` true, documents
+  publish once after diarization finishes and carry `diarization:` front
+  matter and `spk:` comments ([ADR-0028](0028-diarization.md)).
 - Boundaries need segmentation's `coverage/` stream. Without it, an
   interaction closes only at the next utterance, pin or meeting change.
 - Interactions do not depend on the inference host. Only the speech
   text they read does.
 - Deliberately left out: second ASR pass, full-context cleanup,
-  diarization, chapters, cross-host merge and a "run now" command.
+  chapters, cross-host merge and a "run now" command.

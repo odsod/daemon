@@ -122,8 +122,10 @@ The name follows the Unix term
 10. **Fast first, accurate later.** A live pass gives text only, within
     seconds. A batch pass reprocesses a finished interaction with full context:
     speaker names from the meeting. It calls no LLM; the brain vault agent
-    writes summaries (owner decision, 2026-11-25). Diarization is a later
-    per-host extra, not part of v1 (owner decision, 2026-11-23).
+    writes summaries (owner decision, 2026-11-25). Diarization was deferred
+    in v1 (owner decision, 2026-11-23); superseded by
+    [ADR-0028](0028-diarization.md) (sherpa-onnx on CPU in the `diarize`
+    extra).
 11. **One base, many satellites.** The base processes the audio of every
     host. A satellite records, dictates, and sends its audio and events to
     its host root on the base. No locks: each file has one writer
@@ -275,7 +277,8 @@ benchmark: reads stored audio and results
   hours of CPU on laptops. Meetings already name speakers through their
   speaking indicator. Talks outside a meeting show the owner and "Others"
   until a later per-host extra adds diarization (owner decision,
-  2026-11-23).
+  2026-11-23). Superseded by [ADR-0028](0028-diarization.md), which runs
+  sherpa-onnx on CPU with no torch and no Hugging Face token.
 
 ### Speaker attribution in the live pass
 

@@ -71,6 +71,7 @@ This ADR defines the code layout. ADR-0005 refers to it.
 | signals      | signals                                            | [ADR-0014](0014-signals.md)                   |
 | calendar     | calendar                                           | [ADR-0025](0025-calendar.md)                  |
 | transcript   | transcript, note, pin                              | [ADR-0015](0015-transcript.md)                |
+| diarization  | diarization                                        | [ADR-0028](0028-diarization.md)               |
 | interactions | interactions                                       | [ADR-0016](0016-interactions.md)              |
 | publishing   | publish                                            | [ADR-0017](0017-publishing.md)                |
 | sync         | sync                                               | [ADR-0024](0024-base-and-satellites.md)       |
@@ -209,7 +210,7 @@ The repo follows the standard layout of a packaged uv project
 | ------------ | ------------------------------------------------------------------------------------------------------------- |
 | Layout       | `src/odsod_daemon/`, build backend `uv_build`                                                                 |
 | Entry point  | `[project.scripts]` `odsodctl = "odsod_daemon.cli:app"`                                                       |
-| Dependencies | Runtime in `[project.dependencies]`; extras (`bench`; later `diarize`) in `[project.optional-dependencies]`   |
+| Dependencies | Runtime in `[project.dependencies]`; extras (`bench`, `diarize`, [ADR-0028](0028-diarization.md)) in `[project.optional-dependencies]` |
 | Dev tools    | pytest, ruff, pyright and import-linter in `[dependency-groups] dev` (PEP 735). `uv run` installs them        |
 | Tool config  | All in `pyproject.toml`: `[tool.pytest]`, `[tool.ruff]`, `[tool.pyright]`, `[tool.importlinter]`              |
 | Package data | Non-Python files in a component ship in the wheel. `[tool.uv.build-backend] wheel-exclude` drops `tests` dirs |

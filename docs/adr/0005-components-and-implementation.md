@@ -65,8 +65,9 @@ This ADR is the index of components. Each subsystem ADR holds its design.
 - The `silero-vad` package requires torch and CUDA libraries, about 3 GB
   ([YazSes](../research/yazses.md)). The system ships the Silero ONNX model
   file and runs it on `onnxruntime` directly.
-- No torch in version 1. Diarization, which needs it, is deferred (see
-  "Later").
+- No torch in version 1. Diarization, which was thought to need torch, is
+  superseded by [ADR-0028](0028-diarization.md) (`sherpa-onnx` on CPU in
+  the `diarize` extra, no torch).
 - The keys service uses only libc and Linux headers.
 - whisper-server and llama-server are C++ programs. The daemon builds them
   from pinned source tarballs and runs them as user units
@@ -127,12 +128,9 @@ shows the overview, [`overview.py`](../diagrams/overview.py). Regenerate with
 
 ### Later
 
-- **Diarization.** pyannote on the CPU, per host, as an optional extra. It
-  names voices outside meetings ("Speaker 1", "Speaker 2") and splits
-  overlapping speakers ([WhisperX](../research/whisperx.md)). Deferred from
-  version 1 (owner decision, 2026-11-23): it brings torch, a Hugging Face
-  token, a model download and hours of CPU on laptops. Adopt it per host when
-  bench data shows the host can keep up.
+- **Diarization.** Superseded by [ADR-0028](0028-diarization.md)
+  (`sherpa-onnx` on CPU in the `diarize` extra, no torch, no Hugging Face
+  token). Originally deferred from version 1 (owner decision, 2026-11-23).
 - **Live shadow backends**, if offline bench runs are not enough.
 - **Chapters** in long interaction documents, if pins are not enough for
   the brain vault agent.
@@ -212,7 +210,8 @@ shows the overview, [`overview.py`](../diagrams/overview.py). Regenerate with
 - Dictation needs the keys service and an inference host. Without them, Left
   Alt is a plain Alt, the tray shows why, and the rest of the system runs
   on.
-- In version 1, documents name meeting speakers from the browser and call
-  other voices "Others". Separate unnamed voices need diarization (Later).
+- In version 1, documents named meeting speakers from the browser and
+  called other voices "Others". Superseded by
+  [ADR-0028](0028-diarization.md).
 - The meeting mute relies on how meeting apps react to a muted capture stream.
   Test it with Meet and Teams before dictation ships.

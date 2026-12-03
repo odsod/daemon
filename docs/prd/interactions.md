@@ -1,12 +1,13 @@
 # PRD: Interactions
 
 - Status: Accepted
-- Updated: 2026-11-28
+- Updated: 2026-12-03
 - Design: [ADR-0002](../adr/0002-high-level-architecture.md),
   [ADR-0003](../adr/0003-filesystem-interface.md),
   [ADR-0005](../adr/0005-components-and-implementation.md),
   [ADR-0016](../adr/0016-interactions.md),
-  [ADR-0025](../adr/0025-calendar.md)
+  [ADR-0025](../adr/0025-calendar.md),
+  [ADR-0028](../adr/0028-diarization.md)
 
 ## Problem
 
@@ -42,13 +43,19 @@
   in short form, such as `2026-11-22-1500-work-laptop-weekly-sync.md`.
   With no meeting title, or a title of only emoji, the name ends at the
   host. A second document with the same name gets `-2`.
-- Speaker names (owner decision, 2026-11-23):
-  - the owner's lines are the owner; a portable recorder's lines are
-    "Room", since it hears everyone at the table;
-  - in a meeting, the other lines get names from the meeting's own
-    speaking indicator, on Meet first, then Teams;
-  - a voice with no name, outside a meeting or not named by the meeting,
-    is "Others".
+- Speaker names (owner decisions, 2026-11-23 and 2026-12-03):
+  - on a desktop or laptop, the owner's own lines are the owner;
+  - on a portable recorder, and for desktop lines with no meeting name,
+    diarization splits voices into clusters and names known speakers from
+    voiceprints, or gives each unknown voice a stable "Speaker 1",
+    "Speaker 2", … across the interaction;
+  - in a meeting, other lines get names from the meeting's speaking
+    indicator and voiceprints (bench confirms which source wins);
+  - when diarization is off or fails, unnamed lines fall back to "Room"
+    (portable recorder) or "Others" (desktop);
+  - speaker fixes made during vault ingest feed future recordings with no
+    extra owner step;
+  - each document is published once, after diarization finishes.
 - A missing or wrong name never stops a document.
 - The document has no summary (owner decision, 2026-11-25). The vault's
   ingest agent reads every document and writes its own title and summary.
@@ -82,6 +89,9 @@
 - The calendar is not set up, the wallet is locked, or the calendar cannot
   be read → documents come as before, with no calendar title. After 1 h
   with no calendar read, the tray shows Warning.
+- Diarization is missing, times out, or fails → the document is still
+  published with fallback names ("Room", "Others", or meeting names), and
+  the tray shows Warning until diarization succeeds again.
 
 ## Acceptance criteria
 
@@ -95,8 +105,10 @@ The 5 min cutoff comes from ADR-0005. Other numbers are targets.
    meeting ends it only with a meeting profile cutoff (AC-18). _Check:
    system test._
 3. **AC-3** Each document has the start and end time, the participants and
-   the transcript with notes inline. Each line names the owner, a meeting
-   participant, or "Others". _Check: system test._
+   the transcript with notes inline. Each line names the owner, a known
+   person, a meeting participant, a stable "Speaker N", or a fallback
+   label ("Room" or "Others") when diarization is off or fails. _Check:
+   system test._
 4. **AC-4** In Meet and Teams, at least 90% of the speech time has the
    right speaker name (target; bench confirms). This is a bench target, not
    a ship gate. _Check: bench._
@@ -148,6 +160,15 @@ The 5 min cutoff comes from ADR-0005. Other numbers are targets.
     free events never match. _Check: system test._
 21. **AC-21** A missing, locked or failing calendar never stops or delays a
     document. _Check: system test._
+22. **AC-22** Outside meetings, at least 80% of speech time from known
+    voices gets the right name, and at least 85% of speech time from
+    unknown voices stays in the right "Speaker N" cluster (proposals;
+    bench confirms). _Check: bench._
+23. **AC-23** At most 2% of speech time from unknown voices gets a wrong
+    person's name (proposal; bench confirms). _Check: bench._
+24. **AC-24** Diarization finishes within the AC-1 delay limit (at most 24 h
+    after the interaction ends), and a diarization failure never blocks or
+    drops a document. _Check: system test; bench._
 
 ## Boundaries
 
@@ -161,11 +182,6 @@ The 5 min cutoff comes from ADR-0005. Other numbers are targets.
 
 - Merging duplicates across hosts. Each host makes its own document; the
   vault's ingest agent merges them (owner decision, 2026-11-23).
-- Telling voices apart with no meeting to name them, for now (owner
-  decision, 2026-11-23). A later feature can add speaker diarization per
-  host, where bench data shows the host keeps up, and then names from
-  enrolled voice samples, as YazSes does
-  ([research](../research/yazses.md)).
 - A summary, a title outside a meeting, or chapters in the document. The
   vault's ingest agent writes them (owner decision, 2026-11-25).
 - Meeting profile settings other than the silence cutoff.

@@ -1,10 +1,12 @@
 # PRD: Benchmarking
 
 - Status: Accepted
-- Updated: 2026-11-25
+- Updated: 2026-12-03
 - Design: [ADR-0002](../adr/0002-high-level-architecture.md),
   [ADR-0003](../adr/0003-filesystem-interface.md),
-  [ADR-0005](../adr/0005-components-and-implementation.md)
+  [ADR-0005](../adr/0005-components-and-implementation.md),
+  [ADR-0019](../adr/0019-bench.md),
+  [ADR-0028](../adr/0028-diarization.md)
 
 ## Problem
 
@@ -25,8 +27,8 @@
   stored audio and its text: ambient utterances in Swedish and English,
   dictations, and finished interactions.
 - Each case is a folder the owner can open. An agent writes a draft
-  reference in it: the corrected text, or for a summary, the decisions and
-  next steps it must hold.
+  reference in it: the corrected text, or for an interaction, the true
+  speaker name per line.
 - Owner plays the case audio in any player, fixes the draft in any editor,
   and runs `odsodctl bench accept <case>`. There is no review window. Only
   accepted references count in a report.
@@ -59,7 +61,10 @@
 | Echo lines removed                        | Live transcript        | `live-transcript` AC-6       |
 | Word error rate, English                  | Dictation              | `dictation` AC-6             |
 | Time from release to text, CPU load, cost | Dictation backends     | `dictation` AC-3             |
-| Speech time with the right speaker name   | Interaction documents  | `interactions` AC-4          |
+| Speech time with the right speaker name          | Interaction documents  | `interactions` AC-4, AC-22   |
+| Speech time in the right speaker cluster         | Interaction documents  | `interactions` AC-22         |
+| Unknown speech time given a wrong person's name  | Interaction documents  | `interactions` AC-23         |
+| Diarization processing time per second of audio  | Interaction documents  | `interactions` AC-24         |
 
 ### When something fails
 
