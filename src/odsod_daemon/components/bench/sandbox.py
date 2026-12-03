@@ -65,16 +65,34 @@ def timeout_for(cases: int) -> float:
     return max(COMMAND_TIMEOUT_S, cases * CASE_TIMEOUT_S)
 
 
+def cache_root(roots: paths.Roots) -> Path:
+    """The owner bench's saved work, next to the case directories."""
+    return bench_cases.case_root(roots) / ".cache"
+
+
+def diarize_cache(roots: paths.Roots) -> Path:
+    """Where the child saves its analyses, so a setup skips the clustering."""
+    return cache_root(roots) / "diarize"
+
+
+def records_cache(roots: paths.Roots, fingerprint: str) -> Path:
+    """Where a setup's case records wait for a `people.yaml` reference."""
+    return cache_root(roots) / "records" / fingerprint
+
+
 def call(
     args: list[str],
     base: Path,
     *,
     timeout_s: float = COMMAND_TIMEOUT_S,
     label: str | None = None,
+    cache: Path | None = None,
 ) -> str | None:
     """Run ``odsodctl <args>`` in the sandbox. Error line or None."""
     name = label or args[0]
     env = {**os.environ, paths.OVERRIDE: str(base)}
+    if cache is not None:
+        env[paths.DIARIZE_CACHE] = str(cache)
     try:
         completed = subprocess.run(
             [console_script(), *args],
@@ -346,6 +364,74 @@ def case_lines(roots: paths.Roots, case: BenchCase) -> list[dict[str, Any]]:
     return [line for line in lines or [] if isinstance(line, dict)]
 
 
+def masked_lines(roots: paths.Roots, case: BenchCase, mask: str) -> set[str]:
+    """The reference line ids a mask hides; every id for `all`.
+
+    The two folds split the case's sorted reference ids between them, so one
+    pair of runs covers every line exactly once.
+    """
+    if mask == "none":
+        return set()
+    ids = sorted(bench_cases.reference_speakers(roots, case))
+    if mask == "all":
+        return set(ids)
+    fold = 0 if mask == "fold-1" else 1
+    return {line_id for index, line_id in enumerate(ids) if index % 2 == fold}
+
+
+def mask_signals(
+    signals: list[dict[str, Any]], spans: list[tuple[datetime, datetime]]
+) -> list[dict[str, Any]]:
+    """Clear the browser's `speaking` state over each span.
+
+    An empty `names` event at the span start hides the line; the state from
+    before the span comes back at its end, so the lines around keep theirs.
+    """
+    template = next((item for item in signals if item.get("kind") == "speaking"), None)
+    if template is None:
+        return signals
+    added: list[dict[str, Any]] = []
+    for begin, end in spans:
+        added.append(_speaking(begin, [], template))
+        prior = _prior_names(signals, begin)
+        if prior:
+            added.append(_speaking(end, prior, template))
+    return [*signals, *added]
+
+
+def _speaking(
+    moment: datetime, names: list[str], template: dict[str, Any]
+) -> dict[str, Any]:
+    """A `speaking` event of the same meeting as ``template``."""
+    return {
+        "ts": clock.iso(moment),
+        "at": clock.iso(moment),
+        "kind": "speaking",
+        "platform": template.get("platform"),
+        "code": template.get("code"),
+        "names": list(names),
+    }
+
+
+def _prior_names(signals: list[dict[str, Any]], moment: datetime) -> list[str]:
+    """The `speaking` names in force just before ``moment``."""
+    latest: datetime | None = None
+    names: list[str] = []
+    for signal in signals:
+        if signal.get("kind") != "speaking":
+            continue
+        text = signal.get("at") or signal.get("ts")
+        if not isinstance(text, str):
+            continue
+        try:
+            when = clock.parse_iso(text)
+        except ValueError:
+            continue
+        if when <= moment and (latest is None or when >= latest):
+            latest, names = when, list(signal.get("names") or [])
+    return names
+
+
 def people_without_case(entries: list[Person], case: BenchCase) -> list[Person]:
     """Drop the case's own `people.yaml` references (leave-one-out)."""
     kept = []
@@ -380,39 +466,61 @@ def voices_without_case(
     return kept
 
 
-def _host_people(roots: paths.Roots) -> list[Person]:
-    path = roots.config / "people.yaml"
-    if not path.exists():
-        return []
+def _people_yaml(path: Path) -> list[Person]:
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(raw, list):
         return []
     return [Person.model_validate(item) for item in raw]
 
 
-def _host_roots(roots: paths.Roots) -> list[tuple[str, paths.Roots]]:
-    """This root, then every satellite host root on the base (ADR-0024)."""
-    return bench_cases.host_roots(roots)
+def _host_people(roots: paths.Roots) -> list[Person]:
+    path = roots.config / "people.yaml"
+    return [] if not path.exists() else _people_yaml(path)
+
+
+def setup_people(roots: paths.Roots, setup: setups.Setup) -> list[Person]:
+    """The setup's own `people.yaml`, or the host's."""
+    chosen = setup.diarization
+    if chosen is None or chosen.people_file is None:
+        return _host_people(roots)
+    path = Path(chosen.people_file)
+    if not path.is_file():
+        raise ValueError(f"{path}: people.yaml not found")
+    return _people_yaml(path)
+
+
+def _record_target(base: Path, case: BenchCase, host: str) -> Path:
+    """Where the sandbox keeps the `diarization/` records of ``host``."""
+    if host == case.host:
+        return base / "state/diarization"
+    return base / "state/hosts" / paths.check_host(host) / "diarization"
 
 
 def _write_diarization_records(
-    base: Path, roots: paths.Roots, case: BenchCase, entries: list[Person]
+    base: Path,
+    roots: paths.Roots,
+    setup: setups.Setup,
+    case: BenchCase,
+    entries: list[Person],
 ) -> None:
     """Copy the `diarization/` records the references point at.
 
     The case's own record stays out (leave-one-out), so nothing matches its
-    own recording.
+    own recording. A setup with its own `people.yaml` reads the records that
+    setup saved, so its references name the clusters it produced.
     """
     wanted = {voice.interaction for person in entries for voice in person.voices}
+    if not wanted:
+        return
+    chosen = setup.diarization
+    if chosen is not None and chosen.people_file is not None:
+        _copy_cached_records(base, roots, setup, case, wanted)
+        return
     for host, root in _host_roots(roots):
         directory = root.state / "diarization"
         if not directory.is_dir():
             continue
-        target = (
-            base / "state/diarization"
-            if host == case.host
-            else base / "state/hosts" / paths.check_host(host) / "diarization"
-        )
+        target = _record_target(base, case, host)
         for path in sorted(directory.glob("*.jsonl")):
             records = [
                 record
@@ -430,6 +538,55 @@ def _write_diarization_records(
                     for record in records
                 ),
             )
+
+
+def _copy_cached_records(
+    base: Path,
+    roots: paths.Roots,
+    setup: setups.Setup,
+    case: BenchCase,
+    wanted: set[str],
+) -> None:
+    """The setup's saved records of the earlier cases, minus the case's own."""
+    directory = records_cache(roots, setups.manifest(setup, roots).fingerprint)
+    if not directory.is_dir():
+        return
+    hosts = {item.id: item.host for item in bench_cases.load_cases(roots)}
+    found: dict[str, list[dict[str, Any]]] = {}
+    for path in sorted(directory.glob("*.json")):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        ident = record.get("input")
+        host = hosts.get(path.stem, case.host)
+        if record.get("outcome") != "ok" or ident not in wanted:
+            continue
+        if host == case.host and ident == case.source_id:
+            continue
+        found.setdefault(host, []).append(record)
+    for host, records in found.items():
+        documents.write(
+            _record_target(base, case, host) / f"{clock.utc_now().date()}.jsonl",
+            "".join(
+                json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+                for record in records
+            ),
+        )
+
+
+def save_case_record(
+    roots: paths.Roots, fingerprint: str, case: BenchCase, record: dict[str, Any]
+) -> None:
+    """Save the case's record under its source id, for a `people.yaml` ref."""
+    if record.get("outcome") != "ok":
+        return
+    documents.write_json(
+        records_cache(roots, fingerprint) / f"{case.id}.json",
+        {**record, "input": case.source_id},
+    )
+
+
+def _host_roots(roots: paths.Roots) -> list[tuple[str, paths.Roots]]:
+    """This root, then every satellite host root on the base (ADR-0024)."""
+    return bench_cases.host_roots(roots)
 
 
 def _host_voices(roots: paths.Roots) -> dict[str, list[dict[str, Any]]]:
@@ -459,7 +616,7 @@ def _write_diarization_config(
     conf["interactions"] = setups.interaction_settings(setup, roots)
     documents.write_json(base / "config/config.json", conf)
 
-    entries = people_without_case(_host_people(roots), case)
+    entries = people_without_case(setup_people(roots, setup), case)
     if entries:
         documents.write(
             base / "config/people.yaml",
@@ -480,7 +637,7 @@ def _write_diarization_config(
                 for record in kept
             ),
         )
-    _write_diarization_records(base, roots, case, entries)
+    _write_diarization_records(base, roots, setup, case, entries)
     models = roots.state / "models"
     if models.is_dir():
         (base / "state").mkdir(parents=True, exist_ok=True)
@@ -516,10 +673,12 @@ def _shift(record: dict[str, Any], delta: timedelta) -> dict[str, Any]:
 def _write_diarization_speech(
     base: Path,
     directory: Path,
+    roots: paths.Roots,
     case: BenchCase,
     channel: str,
     start: datetime,
     lines: list[dict[str, Any]],
+    mask: str,
 ) -> None:
     """Write the case's speech, coverage and browser signals.
 
@@ -529,6 +688,15 @@ def _write_diarization_speech(
     origin = clock.parse_iso(case.start)
     delta = start - origin
     end = start + (clock.parse_iso(case.end) - origin)
+    hidden = masked_lines(roots, case, mask)
+    spans = [
+        (
+            start + (clock.parse_iso(line["start"]) - origin),
+            start + (clock.parse_iso(line["end"]) - origin),
+        )
+        for line in lines
+        if line["id"] in hidden
+    ]
     for line in lines:
         at = start + (clock.parse_iso(line["start"]) - origin)
         stop = at + (clock.parse_iso(line["end"]) - clock.parse_iso(line["start"]))
@@ -563,18 +731,28 @@ def _write_diarization_speech(
         value = json.loads(path.read_text(encoding="utf-8"))
         found = value.get("signals") if isinstance(value, dict) else value
     signals: list[Any] = found if isinstance(found, list) else []
+    moved: list[dict[str, Any]] = []
     for signal in signals or []:
         if not isinstance(signal, dict):
             continue
-        moved = _shift(signal, delta)
-        moment = moved.get("at") or moved.get("ts")
+        shifted = _shift(signal, delta)
+        moment = shifted.get("at") or shifted.get("ts")
+        if not isinstance(moment, str):
+            continue
+        moved.append(shifted)
+    if mask == "all":
+        moved = [signal for signal in moved if signal.get("kind") != "speaking"]
+    elif spans:
+        moved = mask_signals(moved, spans)
+    for signal in moved:
+        moment = signal.get("at") or signal.get("ts")
         if not isinstance(moment, str):
             continue
         streams.append(
             streams.day_path(
                 base / "state/events/signals", clock.parse_iso(moment).date()
             ),
-            moved,
+            signal,
         )
     # Coverage past the cutoff closes the trailing interaction (ADR-0016).
     coverage_end = end + timedelta(hours=2)
@@ -668,9 +846,18 @@ def run_diarization(
         ]
         for alias in interactions.get("owner_aliases") or []:
             argv += ["--owner-alias", str(alias)]
-        error = call(argv, base, timeout_s=DIARIZE_TIMEOUT_S, label="diarize")
+        error = call(
+            argv,
+            base,
+            timeout_s=DIARIZE_TIMEOUT_S,
+            label="diarize",
+            cache=diarize_cache(roots),
+        )
+        mask = "none" if setup.diarization is None else setup.diarization.mask
         if error is None:
-            _write_diarization_speech(base, directory, case, channel, start, lines)
+            _write_diarization_speech(
+                base, directory, roots, case, channel, start, lines, mask
+            )
             error = call(
                 ["run", "interactions", "--once"],
                 base,
@@ -684,6 +871,8 @@ def run_diarization(
             if reason is None:
                 reason = "no diarization record" if record is None else "no document"
             return RunResult(case=case, outcome="failed", error=reason, seconds=seconds)
+        save_case_record(roots, manifest.fingerprint, case, record)
+        hidden = masked_lines(roots, case, mask)
         result_lines = []
         for line in lines:
             found = produced.get(line["id"])
@@ -701,6 +890,7 @@ def run_diarization(
                     ),
                     name=found[0],
                     cluster=found[1],
+                    masked=line["id"] in hidden,
                 )
             )
         return RunResult(

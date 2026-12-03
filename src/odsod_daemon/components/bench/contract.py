@@ -67,6 +67,8 @@ class ResultLine(BaseModel):
     seconds: float
     name: str
     cluster: str | None = None
+    # The setup's mask hid this line's browser `speaking` coverage.
+    masked: bool = False
 
 
 class BenchResult(BaseModel):
@@ -135,4 +137,6 @@ class ReportRow(BaseModel):
     criterion: str
     state: Literal["accepted", "draft"] = "accepted"
     label: str = ""
+    # A speaker row scores the masked lines or the unmasked ones.
+    lines: Literal["masked", "unmasked"] | None = None
     detail: dict[str, float] = {}

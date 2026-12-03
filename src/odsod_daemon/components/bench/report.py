@@ -15,6 +15,7 @@ from odsod_daemon.components.bench.contract import (
     Live,
     Measure,
     ReportRow,
+    ResultLine,
     Unit,
 )
 from odsod_daemon.components.diarization.contract import Person
@@ -199,11 +200,35 @@ class Report(BaseModel):
     rows: list[ReportRow] = Field(default_factory=list)
 
 
+LineState = Literal["masked", "unmasked"]
+
+LINE_MEASURES = frozenset({"speaker_accuracy", "cluster_accuracy", "voiceprint_far"})
+
+
+def line_state(line: ResultLine) -> LineState:
+    """Which row a result line belongs in: the masked one or the plain one."""
+    return "masked" if line.masked else "unmasked"
+
+
+def line_states(group: Group, result: BenchResult) -> tuple[LineState | None, ...]:
+    """The rows one result gives: masked and unmasked for the line measures.
+
+    A run with no written line still counts its failure, in the plain row.
+    """
+    if group.measure not in LINE_MEASURES:
+        return (None,)
+    found = {line_state(line) for line in result.lines}
+    return tuple(state for state in ("unmasked", "masked") if state in found) or (
+        "unmasked",
+    )
+
+
 @dataclass
 class Bucket:
     group: Group
     result: BenchResult
     state: Literal["accepted", "draft"] = "accepted"
+    lines: LineState | None = None
     accepted: int = 0
     draft: int = 0
     failed: int = 0
@@ -295,6 +320,8 @@ def _count(
     if outcome_has_lines(bucket):
         truth = cases.reference_speakers(roots, case)
         for line in result.lines:
+            if bucket.lines is not None and line_state(line) != bucket.lines:
+                continue
             name = truth.get(line.id)
             if name is None:
                 continue
@@ -313,13 +340,19 @@ def _count(
 
 
 def rows(
-    roots: paths.Roots, *, setup: str | None = None, drafts: bool = False
+    roots: paths.Roots,
+    *,
+    setup: str | None = None,
+    drafts: bool = False,
+    case_ids: set[str] | None = None,
 ) -> list[ReportRow]:
     """One row per measure, group, fingerprint and review state."""
-    buckets: dict[tuple[str, str, str, str], Bucket] = {}
+    buckets: dict[tuple[str, str, str, str, LineState | None], Bucket] = {}
     terms = glossary_terms(roots)
     known = known_names(roots)
     for case in cases.load_cases(roots):
+        if case_ids is not None and case.id not in case_ids:
+            continue
         accepted = cases.is_accepted(roots, case)
         reference = cases.reference(roots, case)
         if reference is None:
@@ -334,14 +367,29 @@ def rows(
             for group in GROUPS:
                 if not group.accepts(case):
                     continue
-                key = (group.name, group.measure, result.setup.fingerprint, "accepted")
-                bucket = buckets.setdefault(key, Bucket(group, result))
-                _count(bucket, result, reference, case, roots, counted=accepted)
-                if accepted or not drafts:
-                    continue
-                key = (group.name, group.measure, result.setup.fingerprint, "draft")
-                draft = buckets.setdefault(key, Bucket(group, result, state="draft"))
-                _count(draft, result, reference, case, roots, counted=True)
+                for lines in line_states(group, result):
+                    key = (
+                        group.name,
+                        group.measure,
+                        result.setup.fingerprint,
+                        "accepted",
+                        lines,
+                    )
+                    bucket = buckets.setdefault(key, Bucket(group, result, lines=lines))
+                    _count(bucket, result, reference, case, roots, counted=accepted)
+                    if accepted or not drafts:
+                        continue
+                    key = (
+                        group.name,
+                        group.measure,
+                        result.setup.fingerprint,
+                        "draft",
+                        lines,
+                    )
+                    draft = buckets.setdefault(
+                        key, Bucket(group, result, state="draft", lines=lines)
+                    )
+                    _count(draft, result, reference, case, roots, counted=True)
     return [_row(bucket, terms, known) for bucket in buckets.values()]
 
 
@@ -360,6 +408,7 @@ def _row(bucket: Bucket, terms: list[str], known: set[str]) -> ReportRow:
         target=group.target,
         criterion=group.criterion,
         state=bucket.state,
+        lines=bucket.lines,
     )
     count = bucket.counted
     if group.measure == "wer" and count:
@@ -397,8 +446,15 @@ def _row(bucket: Bucket, terms: list[str], known: set[str]) -> ReportRow:
     return row
 
 
-def sort_key(row: ReportRow) -> tuple[str, str, str, str, str]:
-    return (row.measure, row.group, row.setup, row.fingerprint, row.state)
+def sort_key(row: ReportRow) -> tuple[str, str, str, str, str, str]:
+    return (
+        row.measure,
+        row.group,
+        row.setup,
+        row.fingerprint,
+        row.state,
+        row.lines or "",
+    )
 
 
 def render(rows: list[ReportRow]) -> str:
@@ -417,6 +473,8 @@ def render(rows: list[ReportRow]) -> str:
             line += " p95 " + f"{row.detail.get('p95', 0.0):g}"
         if row.label:
             line += f" {row.label}"
+        if row.lines is not None:
+            line += f" lines {row.lines}"
         if row.state == "draft":
             line += " draft"
         lines.append(line)
@@ -424,6 +482,11 @@ def render(rows: list[ReportRow]) -> str:
 
 
 def report(
-    roots: paths.Roots, *, setup: str | None = None, drafts: bool = False
+    roots: paths.Roots,
+    *,
+    setup: str | None = None,
+    drafts: bool = False,
+    case_ids: set[str] | None = None,
 ) -> Report:
-    return Report(rows=sorted(rows(roots, setup=setup, drafts=drafts), key=sort_key))
+    found = rows(roots, setup=setup, drafts=drafts, case_ids=case_ids)
+    return Report(rows=sorted(found, key=sort_key))
