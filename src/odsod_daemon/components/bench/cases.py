@@ -28,7 +28,9 @@ from odsod_daemon.components.bench.contract import (
     LiveAsr,
     Review,
 )
-from odsod_daemon.lib import audio, clock, documents, paths, streams
+from odsod_daemon.components.interactions import speakers
+from odsod_daemon.components.interactions.config import InteractionsConfig
+from odsod_daemon.lib import audio, clock, config, documents, paths, streams
 
 POSTROLL_S = 0.150
 """Dictation adds this after the release (ADR-0013)."""
@@ -94,6 +96,9 @@ class Source(BaseModel):
     source_id: str
     host: str | None = None
     reference: str | None = None
+    # An interaction source takes its whole length: `max_interaction_min`
+    # caps only the random draw.
+    kind: Literal["text", "interaction"] = "text"
 
 
 SkipReason = Literal["already-a-case", "audio-gone", "live-failed"]
@@ -122,6 +127,7 @@ class Candidate:
     channels: tuple[str, ...] = ("mic", "sys")
     host: str | None = None
     source: paths.Roots | None = None
+    meeting: dict | None = None
 
 
 def case_root(roots: paths.Roots) -> Path:
@@ -249,8 +255,7 @@ def _text_record(roots: paths.Roots, source_id: str) -> dict | None:
 
 def host_roots(roots: paths.Roots) -> list[tuple[str, paths.Roots]]:
     """This root with its host name, then every satellite host root."""
-    common = setups.host_section(roots, "common")
-    found = [(str(common.get("host") or "unknown"), roots)]
+    found = [(config.host_name(roots), roots)]
     for name in paths.satellites(state=roots.state):
         state = roots.state / paths.HOSTS / name
         found.append(
@@ -272,33 +277,55 @@ def _interaction_candidates(
         for record in records:
             if record.get("outcome") != "ok":
                 continue
-            begin, end = (
-                clock.parse_iso(record["start"]),
-                clock.parse_iso(record["end"]),
-            )
-            if (end - begin).total_seconds() > targets.max_interaction_min * 60:
+            candidate = _interaction_candidate(host, source, record)
+            seconds = (candidate.end - candidate.start).total_seconds()
+            if seconds > targets.max_interaction_min * 60:
                 continue
-            channels = audio.channels(source.state)
-            if not all(available(source, name, begin, end) for name in channels):
+            if not _interaction_available(candidate):
                 continue
-            picked.append(
-                Candidate(
-                    kind="interaction",
-                    source_id=record["id"],
-                    start=begin,
-                    end=end,
-                    channel=None,
-                    language=None,
-                    text=record.get("document"),
-                    raw=False,
-                    live=Live(),
-                    ts=record["ts"],
-                    channels=channels,
-                    host=host,
-                    source=source,
-                )
-            )
+            picked.append(candidate)
     return picked
+
+
+def _interaction_candidate(host: str, source: paths.Roots, record: dict) -> Candidate:
+    meeting = record.get("meeting")
+    return Candidate(
+        kind="interaction",
+        source_id=record["id"],
+        start=clock.parse_iso(record["start"]),
+        end=clock.parse_iso(record["end"]),
+        channel=None,
+        language=None,
+        text=record.get("document"),
+        raw=False,
+        live=Live(),
+        ts=record["ts"],
+        channels=audio.channels(source.state),
+        host=host,
+        source=source,
+        meeting=meeting if isinstance(meeting, dict) else None,
+    )
+
+
+def _interaction_available(candidate: Candidate) -> bool:
+    assert candidate.source is not None
+    return all(
+        available(candidate.source, name, candidate.start, candidate.end)
+        for name in candidate.channels
+    )
+
+
+def _interaction_record(roots: paths.Roots, source_id: str) -> dict | None:
+    """The last `interactions/` record of this interaction ID."""
+    found: dict | None = None
+    directory = roots.state / "interactions"
+    if not directory.is_dir():
+        return None
+    for path in sorted(directory.glob("*.jsonl")):
+        for record in streams.read_day(path):
+            if record.get("id") == source_id:
+                found = record
+    return found
 
 
 def candidates(roots: paths.Roots, targets: setups.CaseTargets) -> list[Candidate]:
@@ -424,8 +451,7 @@ def write_case(
     if source is None:
         source = roots
     if host is None:
-        common = setups.host_config(roots).get("common")
-        host = common.get("host", "unknown") if isinstance(common, dict) else "unknown"
+        host = config.host_name(roots)
     case_id = (
         f"int-{candidate.source_id}"
         if candidate.kind == "interaction"
@@ -462,7 +488,7 @@ def write_case(
     )
     documents.write_json(directory / "case.json", case.model_dump(mode="json"))
     if candidate.kind == "interaction":
-        write_interaction_case(directory, source, candidate)
+        write_interaction_case(roots, directory, source, candidate)
     if reference is None:
         if candidate.kind == "interaction":
             reference = INTERACTION_REFERENCE
@@ -570,17 +596,72 @@ def interaction_signals(source: paths.Roots, candidate: Candidate) -> list[dict]
     return [record for _moment, record in sorted(found, key=lambda item: item[0])]
 
 
+CDP_MIN_COVER = 0.3
+"""The share of a line the browser must name for a confident draft."""
+CDP_MIN_PURITY = 0.9
+"""The share of the named time one person must hold."""
+
+
+def cdp_coverage(
+    lines: list[dict[str, Any]],
+    signals: list[dict],
+    meeting: dict,
+    owner: InteractionsConfig,
+) -> list[dict[str, Any]]:
+    """How much of each `sys` line the browser names, without padding."""
+    exact = owner.model_copy(update={"speaker_pad_s": 0})
+    found: list[dict[str, Any]] = []
+    for line in lines:
+        if line.get("channel") != "sys":
+            continue
+        seconds = (
+            clock.parse_iso(line["end"]) - clock.parse_iso(line["start"])
+        ).total_seconds()
+        totals = speakers.browser_seconds(line, meeting, signals, exact)
+        named = sum(totals.values())
+        top = max(totals, key=lambda name: totals[name], default=None)
+        top_s = totals.get(top, 0.0) if top is not None else 0.0
+        found.append(
+            {
+                "id": line["id"],
+                "seconds": round(seconds, 3),
+                "named_s": round(named, 3),
+                "name": top,
+                "name_s": round(top_s, 3),
+                "confident": bool(
+                    top is not None
+                    and seconds > 0
+                    and top_s / seconds >= CDP_MIN_COVER
+                    and top_s / named >= CDP_MIN_PURITY
+                ),
+            }
+        )
+    return found
+
+
 def write_interaction_case(
-    directory: Path, source: paths.Roots, candidate: Candidate
+    roots: paths.Roots, directory: Path, source: paths.Roots, candidate: Candidate
 ) -> None:
-    """`lines.json`, `signals.json` and the draft `reference_speakers.yaml`."""
+    """`lines.json`, `signals.json` and the draft `reference_speakers.yaml`.
+
+    A meeting's draft holds only the `sys` lines the browser names with
+    confidence, and never the owner, so diarization is scored against the
+    browser and not against itself (ADR-0028). Other drafts copy the
+    document; the reviewer fixes what is wrong.
+    """
     lines = interaction_lines(source, candidate)
+    signals = interaction_signals(source, candidate)
     documents.write_json(directory / "lines.json", {"lines": lines})
-    documents.write_json(
-        directory / "signals.json", {"signals": interaction_signals(source, candidate)}
-    )
-    # The draft is what the document says; the reviewer fixes what is wrong.
-    truth = {line["id"]: line["name"] for line in lines}
+    documents.write_json(directory / "signals.json", {"signals": signals})
+    if candidate.meeting is not None:
+        owner = InteractionsConfig.model_validate(
+            setups.host_section(roots, "interactions")
+        )
+        coverage = cdp_coverage(lines, signals, candidate.meeting, owner)
+        documents.write_json(directory / "coverage.json", {"lines": coverage})
+        truth = {item["id"]: item["name"] for item in coverage if item["confident"]}
+    else:
+        truth = {line["id"]: line["name"] for line in lines}
     documents.write(
         directory / "reference_speakers.yaml",
         yaml.safe_dump(truth, allow_unicode=True, sort_keys=False),
@@ -615,20 +696,39 @@ def from_sources(
     roots: paths.Roots, sources: Iterable[Source]
 ) -> tuple[list[str], list[Skip]]:
     """Write one case per chosen source (ADR-0019 ``bench cases --from``)."""
-    known = {case.source_id for case in load_cases(roots)}
+    here = config.host_name(roots)
+    known = {(case.host, case.source_id) for case in load_cases(roots)}
     written: list[str] = []
     skipped: list[Skip] = []
     for item in sources:
-        if item.source_id in known:
+        host = item.host or here
+        if (host, item.source_id) in known:
             skipped.append(Skip(item.source_id, "already-a-case"))
             continue
-        if item.host is None:
+        if item.host is None or item.host == here:
             host_roots = roots
         else:
             state = roots.state / paths.HOSTS / paths.check_host(item.host)
             host_roots = paths.Roots(
                 state=state, run=state / "run", config=roots.config
             )
+        if item.kind == "interaction":
+            found = _interaction_record(host_roots, item.source_id)
+            if found is None:
+                raise KeyError(f"unknown source id: {item.source_id}")
+            if found.get("outcome") != "ok":
+                skipped.append(Skip(item.source_id, "live-failed"))
+                continue
+            interaction = _interaction_candidate(host, host_roots, found)
+            if not _interaction_available(interaction):
+                skipped.append(Skip(item.source_id, "audio-gone"))
+                continue
+            known.add((host, item.source_id))
+            directory = write_case(
+                roots, interaction, reference=item.reference, source=host_roots, host=host
+            )
+            written.append(directory.name)
+            continue
         record = _text_record(host_roots, item.source_id)
         if record is None or record.get("channel") not in {"mic", "sys", "dic"}:
             raise KeyError(f"unknown source id: {item.source_id}")
@@ -644,14 +744,14 @@ def from_sources(
         ):
             skipped.append(Skip(item.source_id, "audio-gone"))
             continue
-        known.add(item.source_id)
+        known.add((host, item.source_id))
         # The case lives in this host's bench root; the audio in the source.
         directory = write_case(
             roots,
             candidate,
             reference=item.reference,
             source=host_roots,
-            host=item.host,
+            host=host,
         )
         written.append(directory.name)
     return written, skipped
