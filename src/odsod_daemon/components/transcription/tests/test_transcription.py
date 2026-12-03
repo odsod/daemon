@@ -45,6 +45,23 @@ def test_order_and_fields():
 
 
 @pytest.mark.parametrize(
+    "ambient,dictation,clip_s,beam",
+    [
+        ({}, False, 10, "5"),
+        ({}, False, 3, "5"),
+        ({}, False, 2.9, None),
+        ({}, True, 10, None),
+        ({"beam_size": None}, False, 10, None),
+        ({"beam_size": 3, "beam_min_s": 0}, False, 1, "3"),
+    ],
+)
+def test_ambient_beam_search_from_beam_min_s(ambient, dictation, clip_s, beam):
+    """ADR-0012: beam search on ambient clips from 3 s; short clips stay greedy."""
+    speech = Speech.model_validate({"ambient": ambient})
+    assert fields(dictation, speech, [], clip_s).get("beam_size") == beam
+
+
+@pytest.mark.parametrize(
     "prompt_min_s,clip_s,has_prompt",
     [(None, 1.0, True), (5, 2.0, False), (5, 5.0, True), (5, 10.0, True)],
 )
