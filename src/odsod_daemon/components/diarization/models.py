@@ -78,6 +78,14 @@ EMBEDDING: dict[str, Model] = {
         sha256="53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
         size=28_281_165,
     ),
+    # YazSes's default; pinned to benchmark against it, not for live use.
+    "eres2net-base": _bare(
+        name="3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
+        url=f"{RELEASE}/speaker-recongition-models"
+        "/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
+        sha256="f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498",
+        size=39_593_762,
+    ),
 }
 
 # Under state/models/, like the inference servers' files.
