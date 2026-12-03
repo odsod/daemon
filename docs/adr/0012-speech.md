@@ -147,7 +147,7 @@ components/transcription/
 └── tests/
 components/cleanup/
 ├── __init__.py, contract.py (TextRecord)
-├── filters.py      pure: phantom phrases, glossary echo, fillers
+├── filters.py      pure: phantom phrases, glossary echo, fillers, loops
 ├── guard.py        pure: length ratio, numbers, word overlap, English words
 ├── language.py     pure: whisper language field → ISO 639-1 code
 ├── prompt.py       render templates with the glossary
@@ -340,6 +340,16 @@ The worker tells host faults from input faults:
   request (`filters.fillers`), so the raw text on a timeout has none
   either. Text with nothing else left is `empty`. `heard` keeps the ASR
   text. Parakeet writes fillers that whisper's prompt hid (ADR-0022).
+- **Loops, both lanes:** whisper repeats a phrase over noise ("We are all
+  coming to the same place." five times). `filters.loops` keeps one copy
+  of a phrase of 2-8 words with 3 or more back-to-back copies, or of one
+  word with 4 or more, and drops a cut-off copy after it. The kept copy
+  starts at a sentence start when one is in reach. "no no" and "yeah,
+  yeah, yeah" stay. It runs before the request: an LLM reply without the
+  loop is under half the source and fails the length guard. `heard` keeps
+  the ASR text. On the 2026-12-02 recorder lunch it changed 32 of 599
+  lines. Modelled on stable-ts `remove_repetition` (MIT) and YazSes
+  `is_repetition_loop` (Apache-2.0).
 - **Request:** system prompt from `prompts/cleanup.md` (ambient) or
   `prompts/cleanup-dictation.md`, rendered with the glossary and
   `prompt_languages`. The user message wraps the text in
