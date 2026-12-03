@@ -26,6 +26,9 @@ dependencies = [
 
 [project.optional-dependencies]
 bench = ["jiwer>=4.0.0"]
+diarize = [
+    "sherpa-onnx>=2.0.3",
+]
 
 [project.scripts]
 odsodctl = "odsod_daemon.cli:app"
