@@ -68,16 +68,10 @@ class SherpaDiarizer:
         embedding: Path,
         threads: int,
         cluster_threshold: float,
-        min_duration_on_s: float | None = None,
-        min_duration_off_s: float | None = None,
+        min_duration_on_s: float,
+        min_duration_off_s: float,
     ) -> None:
         sherpa_onnx = _sherpa()
-        # A missing knob keeps the sherpa-onnx default (0.3 s and 0.5 s).
-        merge: dict[str, float] = {}
-        if min_duration_on_s is not None:
-            merge["min_duration_on"] = min_duration_on_s
-        if min_duration_off_s is not None:
-            merge["min_duration_off"] = min_duration_off_s
         self._diarizer = sherpa_onnx.OfflineSpeakerDiarization(
             sherpa_onnx.OfflineSpeakerDiarizationConfig(
                 segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
@@ -92,7 +86,8 @@ class SherpaDiarizer:
                 clustering=sherpa_onnx.FastClusteringConfig(
                     num_clusters=-1, threshold=cluster_threshold
                 ),
-                **merge,
+                min_duration_on=min_duration_on_s,
+                min_duration_off=min_duration_off_s,
             )
         )
         self._extractor = sherpa_onnx.SpeakerEmbeddingExtractor(

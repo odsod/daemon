@@ -38,7 +38,10 @@ def load(roots: paths.Roots | None = None) -> list[Person]:
     if found is None:
         return []
     try:
-        raw = yaml.safe_load(found.read_text()) or []
+        raw = yaml.safe_load(found.read_text())
+        # An empty file means no people; any other non-list is an error.
+        if raw is None:
+            return []
         if not isinstance(raw, list):
             raise ValueError("people.yaml must be a list of entries")
         return [Person.model_validate(item) for item in raw]

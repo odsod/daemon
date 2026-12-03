@@ -17,6 +17,9 @@ from odsod_daemon.components.diarization.config import DiarizationConfig
         ("min_duration_off_s", 0.5),
         ("cluster_threshold", 1.0),
         ("max_chunk_s", 1800),
+        ("chunk_link_threshold", 0.7),
+        ("voiceprint_threshold", 0.6),
+        ("voiceprint_margin", 0.05),
         ("min_sample_s", 1.5),
         ("use_signal_samples", False),
         ("max_attempts", 2),
@@ -28,12 +31,17 @@ def test_defaults(field, expected):
 
 def test_knobs_that_wait_for_the_bench_start_unset():
     config = DiarizationConfig()
-    assert config.chunk_link_threshold is None
-    assert config.voiceprint_threshold is None
-    assert config.voiceprint_margin is None
     assert config.max_samples_per_speaker is None
     assert config.harvest_max_s is None
     assert config.timeout_s is None
+
+
+def test_the_seeded_gates_are_the_bench_grid_starts():
+    """ADR-0028 step 9 sweeps the voiceprints 0.55 to 0.65."""
+    config = DiarizationConfig()
+    assert 0.55 <= config.voiceprint_threshold <= 0.65
+    assert config.voiceprint_margin < config.voiceprint_threshold
+    assert 0 <= config.chunk_link_threshold <= 1
 
 
 def test_an_owner_config_overrides_a_default():

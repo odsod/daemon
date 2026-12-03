@@ -41,8 +41,8 @@ def centroid(vectors: Sequence[np.ndarray], weights: Sequence[float]) -> np.ndar
         raise ValueError("no vectors")
     stacked = np.stack([l2norm(vector) for vector in vectors])
     scale = np.asarray(weights, dtype=np.float32)
-    if float(scale.sum()) <= 0:
-        raise ValueError("weights must add up to more than zero")
+    if np.any(scale < 0) or float(scale.sum()) <= 0:
+        raise ValueError("weights must be zero or more, and add up to more than zero")
     return l2norm((stacked * scale[:, None]).sum(axis=0))
 
 
@@ -101,12 +101,19 @@ def link(chunks: Sequence[Sequence[Piece]], threshold: float) -> Link:
     similar; otherwise it starts a new cluster. A cluster's centroid is the
     duration-weighted mean of its pieces, so a long stretch outweighs a short
     one. Ids are ``c0``, ``c1``, ... in order of first speech.
+
+    A piece only meets clusters that existed before its chunk started, and at
+    most one piece per chunk joins each of them. The engine already split the
+    voices inside one chunk; linking must not undo that, so two close clusters
+    of one chunk stay apart, and one prior voice cannot swallow two of them.
     """
     members: list[list[tuple[np.ndarray, float]]] = []
     centres: list[np.ndarray] = []
     firsts: list[float] = []
     maps: list[dict[str, str]] = []
     for chunk in chunks:
+        existing = len(centres)
+        taken: set[int] = set()
         mapping: dict[str, str] = {}
         for piece in chunk:
             if piece.duration_s <= 0:
@@ -114,8 +121,10 @@ def link(chunks: Sequence[Sequence[Piece]], threshold: float) -> Link:
             embedding = l2norm(piece.embedding)
             index = -1
             best = -math.inf
-            for candidate, centre in enumerate(centres):
-                score = cosine(centre, embedding)
+            for candidate in range(existing):
+                if candidate in taken:
+                    continue
+                score = cosine(centres[candidate], embedding)
                 if score > best:
                     index, best = candidate, score
             if index < 0 or best < threshold:
@@ -123,6 +132,8 @@ def link(chunks: Sequence[Sequence[Piece]], threshold: float) -> Link:
                 members.append([])
                 centres.append(embedding)
                 firsts.append(piece.first_s)
+            else:
+                taken.add(index)
             members[index].append((embedding, piece.duration_s))
             centres[index] = centroid(
                 [member for member, _ in members[index]],
@@ -184,17 +195,20 @@ def assign(
     if not ordered:
         return [None] * len(lines)
     starts = np.array([seg.start_s for seg in ordered], dtype=np.float64)
-    # Non-overlapping segments make this monotonic; the accumulate also holds
-    # if an engine ever returns a nested pair.
-    ends = np.maximum.accumulate(
-        np.array([seg.end_s for seg in ordered], dtype=np.float64)
-    )
+    # The engine may nest a segment inside another, so the raw ends are not
+    # sorted. Overlap uses them as they are; the searches use their running
+    # maximum, which is sorted, and remember which segment holds it.
+    ends = np.array([seg.end_s for seg in ordered], dtype=np.float64)
+    ends_max = np.maximum.accumulate(ends)
+    holders = np.maximum.accumulate(np.where(ends == ends_max, np.arange(ends.size), 0))
     clusters = [seg.cluster for seg in ordered]
     result: list[str | None] = []
     for start, end in lines:
         low, high = start - pad_s, end + pad_s
-        first = int(np.searchsorted(ends, low, side="left"))
-        last = int(np.searchsorted(starts, high, side="right"))
+        # Both sides are strict, so a padded edge that only touches a segment
+        # leaves it to the nearest fallback instead of a zero-length overlap.
+        first = int(np.searchsorted(ends_max, low, side="right"))
+        last = int(np.searchsorted(starts, high, side="left"))
         totals: dict[str, float] = {}
         for index in range(first, last):
             overlap = min(float(ends[index]), high) - max(float(starts[index]), low)
@@ -204,10 +218,11 @@ def assign(
         if totals:
             result.append(max(totals, key=lambda cluster: totals[cluster]))
             continue
-        gap_left = low - float(ends[first - 1]) if first > 0 else math.inf
-        gap_right = float(starts[last]) - high if last < len(clusters) else math.inf
+        # The pad is a matching aid, not reach: the gap comes from the line.
+        gap_left = start - float(ends_max[first - 1]) if first > 0 else math.inf
+        gap_right = float(starts[last]) - end if last < len(clusters) else math.inf
         if gap_left <= nearest_s and gap_left <= gap_right:
-            result.append(clusters[first - 1])
+            result.append(clusters[int(holders[first - 1])])
         elif gap_right <= nearest_s:
             result.append(clusters[last])
         else:

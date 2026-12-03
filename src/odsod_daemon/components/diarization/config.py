@@ -6,9 +6,9 @@ separates the labelled clip best and costs the least RAM and time, the
 segmentation uses 0.3 s and 0.5 s, and the cluster threshold starts at 1.0
 because real recorder audio spreads more than clean studio speech.
 
-A knob of `None` waits for the owner bench (ADR-0028). Retries default to 2,
-because a crash keeps the interaction open and the process is cheap to run
-again.
+A knob of `None` waits for the owner bench (ADR-0028); the rest carry a
+starting value the bench tunes. Retries default to 2, because a crash keeps
+the interaction open and the process is cheap to run again.
 """
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -26,14 +26,17 @@ class DiarizationConfig(BaseModel):
     threads: int = Field(default=4, ge=1)
     segmentation_model: str = SEGMENTATION_MODEL
     embedding_model: str = EMBEDDING_MODEL
-    min_duration_on_s: float | None = Field(default=0.3, gt=0)
-    min_duration_off_s: float | None = Field(default=0.5, ge=0)
+    min_duration_on_s: float = Field(default=0.3, gt=0)
+    min_duration_off_s: float = Field(default=0.5, ge=0)
     cluster_threshold: float = Field(default=1.0, gt=0)
     # A 3 h talk as float32 needs about 700 MB; 1800 s bounds RAM.
     max_chunk_s: float = Field(default=1800, gt=0)
-    chunk_link_threshold: float | None = Field(default=None, ge=0, le=1)
-    voiceprint_threshold: float | None = Field(default=None, ge=0, le=1)
-    voiceprint_margin: float | None = Field(default=None, ge=0, le=1)
+    # The spike did not measure these three. They are the plan's bench grid
+    # starts (ADR-0028 step 9: voiceprints 0.55 to 0.65) and the owner bench
+    # writes the winners into ADR-0028.
+    chunk_link_threshold: float = Field(default=0.7, ge=0, le=1)
+    voiceprint_threshold: float = Field(default=0.6, ge=0, le=1)
+    voiceprint_margin: float = Field(default=0.05, ge=0, le=1)
     # Shorter clusters keep too little speech to embed well.
     min_sample_s: float = Field(default=1.5, gt=0)
     max_samples_per_speaker: int | None = Field(default=None, ge=1)

@@ -33,7 +33,7 @@ from odsod_daemon.components.diarization.contract import (
     Channel,
     ClusterInfo,
     DiarizationRecord,
-    NameSource,
+    MatchSource,
     Outcome,
     Person,
     Segment,
@@ -49,12 +49,6 @@ RECORDS = "diarization"
 VOICES = "voices"
 # Up to this much clean speech makes one cluster centroid (ADR-0028 step 5).
 CENTROID_S = 30.0
-# The spike measured the cluster threshold, not these three. The plan's bench
-# grid starts at a 0.6 voiceprint threshold and a 0.05 lead (ADR-0028, plan
-# step 9); linking two chunks of one voice sits well above 0.7.
-LINK_THRESHOLD = 0.7
-VOICEPRINT_THRESHOLD = 0.6
-VOICEPRINT_MARGIN = 0.05
 
 
 @dataclass(frozen=True)
@@ -64,7 +58,7 @@ class Print:
     name: str
     vector: np.ndarray
     # The best evidence behind the print, for the record's ``source``.
-    source: NameSource
+    source: MatchSource
 
 
 @dataclass(frozen=True)
@@ -173,7 +167,7 @@ def analyse(
         turns = diarizer.turns(chunk) if chunk.size else []
         pieces.append(_pieces(diarizer, chunk, turns, start_s, settings.min_sample_s))
         raw.append(turns)
-    link = match.link(pieces, _link_threshold(settings))
+    link = match.link(pieces, settings.chunk_link_threshold)
     segments = [
         Segment(
             start_s=round(turn.start_s + bounds[index][0], 3),
@@ -207,12 +201,6 @@ def _pieces(
             )
         )
     return pieces
-
-
-def _link_threshold(settings: DiarizationConfig) -> float:
-    if settings.chunk_link_threshold is None:
-        return LINK_THRESHOLD
-    return settings.chunk_link_threshold
 
 
 def build_engine(
@@ -337,25 +325,15 @@ def _names(
     *,
     host: str,
     interaction: str,
-) -> tuple[list[str | None], list[float | None], list[NameSource | None]]:
+) -> tuple[list[str | None], list[float | None], list[MatchSource | None]]:
     """Name each cluster: a people.yaml reference first, then a print match."""
     entries = people.current(paths.local_roots())
     prints, references = voiceprints(
         settings, setup, entries, host=host, interaction=interaction
     )
-    threshold = (
-        VOICEPRINT_THRESHOLD
-        if settings.voiceprint_threshold is None
-        else settings.voiceprint_threshold
-    )
-    margin = (
-        VOICEPRINT_MARGIN
-        if settings.voiceprint_margin is None
-        else settings.voiceprint_margin
-    )
     names: list[str | None] = []
     scores: list[float | None] = []
-    sources: list[NameSource | None] = []
+    sources: list[MatchSource | None] = []
     for cluster in clusters:
         referenced = references.get(cluster.id)
         if referenced is not None:
@@ -367,7 +345,9 @@ def _names(
             print_.name: match.cosine(cluster.embedding, print_.vector)
             for print_ in prints.values()
         }
-        name = match.choose(found, threshold, margin)
+        name = match.choose(
+            found, settings.voiceprint_threshold, settings.voiceprint_margin
+        )
         names.append(name)
         scores.append(found[name] if name is not None else None)
         sources.append(prints[name].source if name is not None else None)
@@ -390,7 +370,7 @@ def voiceprints(
     A reference to this interaction also overrides the automatic name.
     """
     vectors: dict[str, list[np.ndarray]] = {}
-    evidence: dict[str, set[NameSource]] = {}
+    evidence: dict[str, set[MatchSource]] = {}
     references: dict[str, str] = {}
     roots = dict(all_roots())
     stored = voice_samples()
@@ -427,7 +407,7 @@ def voiceprints(
     return prints, references
 
 
-def _best(seen: set[NameSource]) -> NameSource:
+def _best(seen: set[MatchSource]) -> MatchSource:
     for source in ("vault", "owner", "signal"):
         if source in seen:
             return source
@@ -523,16 +503,19 @@ def harvest_samples(
                 )
             ]
     pending.sort(key=lambda item: item[2].start)
-    # ``bounded`` keeps a prefix, so the pairs follow the same order.
-    within_budget = harvest.bounded(
-        [sample for _, _, sample in pending], settings.harvest_max_s
+    allowed = harvest.bounded(
+        harvest.capped(
+            [sample for _, _, sample in pending],
+            settings.max_samples_per_speaker,
+            counts,
+        ),
+        settings.harvest_max_s,
     )
+    # A sample is a frozen dataclass, so the kept ones identify the pairs.
+    keep = set(allowed)
     written: list[VoiceSample] = []
-    for host, roots, sample in pending[: len(within_budget)]:
-        if (
-            settings.max_samples_per_speaker is not None
-            and counts[sample.name] >= settings.max_samples_per_speaker
-        ):
+    for host, roots, sample in pending:
+        if sample not in keep:
             continue
         vector = _embed_sample(diarizer, roots, sample)
         if vector is None:
