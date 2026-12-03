@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -298,6 +299,19 @@ def test_a_stale_reference_record_gives_way_to_a_fresh_one(root):
     assert named.score == pytest.approx(1.0, abs=1e-3)
 
 
+def test_a_reference_to_a_missing_cluster_says_so(root, caplog):
+    """The current model's record simply has no centroid for that cluster."""
+    seed_diarization(root, clusters={})
+    write_people(root, "Alice Example")
+    write_audio(root, "mic", START, tone(10))
+    with caplog.at_level(logging.WARNING):
+        record = run(root, FakeDiarizer([[(-1.0, 10.0, 0)]], [[0.0, 1.0]]), seconds=10)
+
+    assert record.clusters["c0"].name is None
+    assert "no centroid for cluster c0" in caplog.text
+    assert "embedding model changed" not in caplog.text
+
+
 def test_a_failed_diarization_record_is_not_a_reference(root):
     seed_diarization(root, outcome="failed")
     write_people(root, "Alice Example")
@@ -335,7 +349,7 @@ def test_retuning_the_cluster_threshold_keeps_samples_and_references(root):
 
 
 def test_another_embedding_model_skips_samples_and_references(
-    root, monkeypatch: pytest.MonkeyPatch
+    root, monkeypatch: pytest.MonkeyPatch, caplog
 ):
     monkeypatch.setitem(
         models.EMBEDDING,
@@ -364,6 +378,7 @@ def test_another_embedding_model_skips_samples_and_references(
         diarizer=FakeDiarizer([[(0.0, 10.0, 0)]], [[1.0, 0.0]]),
     )
     assert record.clusters["c0"].name is None
+    assert "embedding model changed" in caplog.text
 
 
 def test_owner_samples_name_a_voice_without_a_people_file(root):
@@ -564,6 +579,24 @@ def test_a_sample_with_no_audio_is_skipped(root):
     write_record(root, "text", dictation(0), START)
     voices.harvest_samples(FakeDiarizer(), DiarizationConfig(), owner="Oscar")
     assert voices.voice_samples() == []
+
+
+def test_an_unpinned_embedding_model_writes_a_failed_record(root):
+    """A bad model key fails the run, not the process: no record is lost."""
+    settings = DiarizationConfig(embedding_model="not-pinned")
+    record = pipeline.run(
+        settings,
+        host=HOST,
+        interaction=INTERACTION,
+        channel="mic",
+        start=START,
+        end=START + timedelta(seconds=10),
+    )
+    assert record.outcome == "failed"
+    assert record.error is not None and "not-pinned" in record.error
+    # Neither fingerprint can be computed, so the record carries none.
+    assert record.setup is None and record.embedding_setup is None
+    assert [r.outcome for r in records(root)] == ["failed"]
 
 
 def test_missing_models_write_a_failed_record(root):
