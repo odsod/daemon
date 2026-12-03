@@ -269,6 +269,10 @@ In the recorder's host root on the base, by `place`:
 - transcript's day finish and echo check, and interactions' boundaries,
   use only the host root's channels. With no `sys`, the echo check keeps
   each `mic` line at once, with no hold.
+- interactions names a recorder root's `mic` lines "Room", not
+  `owner_name`: the recorder hears everyone at the table. "Room" is a
+  label, not a person, so `participants` leaves it out (owner decision,
+  2026-12-02, after the laptop test).
 
 #### Load on the base
 

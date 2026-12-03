@@ -13,6 +13,7 @@ def collect(
     text: list[Record],
     events: list[Record],
     config: InteractionsConfig,
+    mic_name: str | None = None,
 ) -> list[Record]:
     speech = [
         dict(t)
@@ -37,7 +38,7 @@ def collect(
             and textmatch.overlap(line["text"], nearby) >= config.echo_threshold
         ):
             continue
-        line["name"] = speaker(line, boundary.meeting, events, config)
+        line["name"] = speaker(line, boundary.meeting, events, config, mic_name)
         line["at"] = line["start"]
         result.append(line)
     result.extend(

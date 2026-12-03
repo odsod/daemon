@@ -131,8 +131,8 @@ title: Weekly sync
 - `meeting` is null outside a meeting, else only `platform`, `code` and
   `title` (no raw event fields). `participants` holds every speaker name
   of the lines and every name from the meeting's `participants` and
-  `speaking` records in the range. The labels `Others` and the unset owner
-  name (`Owner`) are not people, so they are left out.
+  `speaking` records in the range. The labels `Others`, `Room` and the
+  unset owner name (`Owner`) are not people, so they are left out.
 - `calendar` is the matched calendar event (ADR-0025 "Matching"), or
   null: `source`, `title`, `start` and `end` (local, as the other times),
   and `attendees`. `participants` stays the list of people seen in the
@@ -288,7 +288,7 @@ of the pending window, 14 days).
    transcript (ADR-0015, Echo). Here all `sys` text is known, so nothing
    waits.
 4. **Speakers.**
-   - `mic`: `owner_name`.
+   - `mic`: `owner_name`; "Room" on a recorder root (ADR-0026).
    - `sys`: build intervals per name from the meeting's `speaking` records:
      a name speaks from the record's `at` until the next record without
      it. Remove the owner (`owner_name` and `owner_aliases`; the owner's

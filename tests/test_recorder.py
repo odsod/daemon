@@ -174,8 +174,13 @@ async def test_a_recorder_day_finishes_and_closes_its_interactions(
     assert found[-1]["outcome"] == "ok"
     assert found[-1]["end_cause"] == "silence"
     assert found[-1]["end"] == clock.iso(last)
-    assert len(list((host / "documents/interactions").glob("*.md"))) == 1
+    documents = list((host / "documents/interactions").glob("*.md"))
+    assert len(documents) == 1
     assert len(list((host / "finished/interactions").glob("*.jsonl"))) == 1
+    # A recorder hears the room, not only the owner (ADR-0026).
+    document = documents[0].read_text()
+    assert "**Room:**" in document and "**Owner:**" not in document
+    assert "participants: []" in document
 
 
 async def test_an_overlap_cut_keeps_the_capture_order_for_interactions(

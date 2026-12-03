@@ -6,15 +6,19 @@ from odsod_daemon.components.interactions.boundaries import Record, at, key
 from odsod_daemon.components.interactions.config import InteractionsConfig
 from odsod_daemon.lib import clock
 
+# A recorder root's mic hears everyone at the table (ADR-0026).
+ROOM = "Room"
+
 
 def speaker(
     line: Record,
     meeting: Record | None,
     events: list[Record],
     config: InteractionsConfig,
+    mic_name: str | None = None,
 ) -> str:
     if line["channel"] == "mic":
-        return config.owner_name
+        return mic_name or config.owner_name
     if not meeting:
         return "Others"
     start = clock.parse_iso(line["start"]) - timedelta(seconds=config.speaker_pad_s)

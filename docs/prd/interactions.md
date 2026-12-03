@@ -43,7 +43,8 @@
   With no meeting title, or a title of only emoji, the name ends at the
   host. A second document with the same name gets `-2`.
 - Speaker names (owner decision, 2026-11-23):
-  - the owner's lines are the owner;
+  - the owner's lines are the owner; a portable recorder's lines are
+    "Room", since it hears everyone at the table;
   - in a meeting, the other lines get names from the meeting's own
     speaking indicator, on Meet first, then Teams;
   - a voice with no name, outside a meeting or not named by the meeting,
