@@ -9,7 +9,9 @@ class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     threshold: float = Field(default=0.5, gt=0, le=1)
     neg_threshold: float = Field(default=0.35, ge=0, le=1)
-    min_silence_ms: float = Field(default=500, gt=0)
+    # Re-cut 2026-12-03 (ADR-0012): 1.5 s keeps a breath inside one utterance;
+    # 0.5 s cut half the speech into clips under 3 s with no context.
+    min_silence_ms: float = Field(default=1500, gt=0)
     min_speech_ms: float = Field(default=250, ge=0)
     pad_start_ms: float = Field(default=300, ge=0)
     pad_end_ms: float = Field(default=400, ge=0)

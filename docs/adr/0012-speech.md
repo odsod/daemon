@@ -180,6 +180,11 @@ Per channel (`mic`, `sys`) one task reads new audio and runs the cutter.
   - A candidate end is the first frame under `neg_threshold`. Speech ends
     there when the probability stays under `threshold` for
     `min_silence_ms`.
+  - `min_silence_ms` is 1500: a breath stays inside one utterance, so
+    whisper gets whole sentences. At 500 half the speech was in clips
+    under 3 s; the 2026-12-03 re-cut halved the clips with the same words
+    and whisper time (owner decision,
+    [investigation](../investigation/2026-12-03-transcript-quality.md)).
   - Speech shorter than `min_speech_ms` is dropped.
   - Pads: `pad_start_ms` before, `pad_end_ms` after, clamped so that
     utterances never overlap each other, a masked range or a capture hole.
@@ -264,7 +269,7 @@ Per channel (`mic`, `sys`) one task reads new audio and runs the cutter.
   3 s it mostly fixed words and grammar ("kämlade … sprung lunt" →
   "himlade … sprang runt"); under 3 s it invented more (4 known phantoms
   against 1). `entropy_thold` 2.8 changed no clip. Owner decision: beam 5
-  from 3 s.
+  from 3 s ([investigation](../investigation/2026-12-03-transcript-quality.md)).
 - **Glossary prompt:** terms joined with `, `, taken from the end of
   `glossary.yaml` until `glossary_prompt_chars` (800, about 200 tokens).
   Whisper keeps only the tail of a long prompt, so the most important
@@ -465,7 +470,7 @@ Section `speech`:
     "segmentation": {
       "threshold": 0.5,
       "neg_threshold": 0.35,
-      "min_silence_ms": 500,
+      "min_silence_ms": 1500,
       "min_speech_ms": 250,
       "pad_start_ms": 300,
       "pad_end_ms": 400,
