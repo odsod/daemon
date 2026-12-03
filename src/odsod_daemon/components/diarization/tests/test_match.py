@@ -1,10 +1,9 @@
-"""Pure matching: vectors, linking, labels and line assignment."""
+"""Pure matching: vectors, linking and labels."""
 
 import numpy as np
 import pytest
 
 from odsod_daemon.components.diarization import match
-from odsod_daemon.components.diarization.contract import Segment
 
 
 def piece(cluster, vector, duration=10.0, first=0.0):
@@ -14,10 +13,6 @@ def piece(cluster, vector, duration=10.0, first=0.0):
         duration_s=duration,
         first_s=first,
     )
-
-
-def segment(cluster, start, end):
-    return Segment(cluster=cluster, start_s=start, end_s=end)
 
 
 def test_l2norm_gives_unit_length_and_keeps_zeros():
@@ -159,57 +154,3 @@ def test_link_keeps_one_centroid_per_voice_and_no_chunks():
 )
 def test_display_labels_name_the_nth_unnamed_voice(names, expected):
     assert match.display_labels(names) == expected
-
-
-SEGMENTS = [segment("c0", 0, 10), segment("c1", 12, 20), segment("c2", 30, 40)]
-
-
-@pytest.mark.parametrize(
-    "line,expected",
-    [
-        ((2, 4), "c0"),
-        ((8, 13), "c0"),
-        ((8, 14.5), "c1"),
-        ((11, 14), "c1"),
-        ((20.5, 21), "c1"),
-        ((21.5, 22), None),
-        ((45, 50), None),
-        ((27.9, 28.5), None),
-        ((21.1, 22), None),
-    ],
-)
-def test_assign_takes_the_greatest_overlap_else_the_nearest(line, expected):
-    assert match.assign([line], SEGMENTS) == [expected]
-
-
-def test_assign_names_a_line_whose_padded_edge_only_touches_a_turn():
-    # The padded edge reaches exactly the end of the turn, and the other way
-    # round: a turn starts exactly at the padded end of the line.
-    assert match.assign([(10.2, 12)], [segment("c0", 0, 10)]) == ["c0"]
-    assert match.assign([(9, 11.8)], [segment("c0", 12, 20)]) == ["c0"]
-
-
-def test_assign_reads_a_nested_turn_by_its_own_end():
-    # pyannote emits nested turns: c1 sits inside c0.
-    nested = [segment("c0", 0, 10), segment("c1", 2, 5)]
-    assert match.assign([(6, 9)], nested) == ["c0"]
-    assert match.assign([(10.5, 11)], nested) == ["c0"]
-
-
-def test_assign_measures_the_nearest_gap_without_the_pad():
-    # 1.1 s past c1: inside the padded 1.2 s reach, outside the 1.0 s rule.
-    assert match.assign([(21.1, 22)], SEGMENTS) == [None]
-
-
-def test_assign_pads_the_line_before_it_meets_a_turn():
-    assert match.assign([(27.9, 28.5)], SEGMENTS) == [None]
-    assert match.assign([(27.9, 28.6)], SEGMENTS, pad_s=1.5) == ["c2"]
-
-
-def test_assign_gives_no_cluster_without_segments():
-    assert match.assign([(0, 10), (20, 30)], []) == [None, None]
-
-
-def test_assign_sums_the_segments_of_one_cluster():
-    segments = [segment("c0", 0, 5), segment("c1", 5, 8), segment("c0", 8, 12)]
-    assert match.assign([(1, 7)], segments) == ["c0"]

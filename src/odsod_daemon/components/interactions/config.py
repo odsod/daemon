@@ -1,6 +1,12 @@
 """Interactions settings from ADR-0016."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+# ADR-0016 "Batch pass" step 6: how a `sys` line combines the browser's
+# speaking signal with diarization. `signals_first` until bench decides.
+SpeakerPrecedence = Literal["signals_first", "voiceprint_first", "cluster_vote"]
 
 
 class InteractionsConfig(BaseModel):
@@ -19,3 +25,4 @@ class InteractionsConfig(BaseModel):
     calendar_min_overlap: float = Field(default=0.5, ge=0, le=1)
     calendar_min_s: float = Field(default=300, ge=0)
     calendar_max_event_h: float = Field(default=4, gt=0)
+    speaker_precedence: SpeakerPrecedence = "signals_first"

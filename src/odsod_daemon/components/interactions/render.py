@@ -12,11 +12,15 @@ from odsod_daemon.components.interactions.calendar import title
 from odsod_daemon.components.interactions.config import InteractionsConfig
 from odsod_daemon.components.interactions.contract import (
     CalendarMatch,
+    ClusterMatch,
     InteractionDocument,
     MeetingInfo,
 )
-from odsod_daemon.components.interactions.speakers import ROOM
+from odsod_daemon.components.interactions.speakers import OTHERS, ROOM, Voices
 from odsod_daemon.lib import clock
+
+# The label of a voice that no print named (ADR-0028 `Speaker N`).
+SPEAKER = re.compile(r"Speaker \d+")
 
 
 def transcript(lines: list[Record], zone: tzinfo, markdown: bool = False) -> str:
@@ -33,13 +37,15 @@ def transcript(lines: list[Record], zone: tzinfo, markdown: bool = False) -> str
 
 
 def comment(line: Record, markdown: bool) -> str:
-    """The utterance ID, to find its audio, and what ASR heard if cleanup changed it.
+    """The utterance ID, its cluster, and what ASR heard if cleanup changed it.
 
     Hidden in rendered Markdown. `--` would end the comment, so it becomes `- -`."""
     if not markdown or line["channel"] == "note" or not line.get("input"):
         return ""
+    extra = f" spk:{line['cluster']}" if line.get("cluster") else ""
     heard = line.get("heard")
-    extra = f" heard: {heard.replace('--', '- -')}" if heard else ""
+    if heard:
+        extra += f" heard: {heard.replace('--', '- -')}"
     return f" <!-- id:{line['input']}{extra} -->"
 
 
@@ -50,6 +56,8 @@ def metadata(
     host: str,
     zone: tzinfo,
     event: CalendarEvent | None = None,
+    *,
+    voices: Voices | None = None,
 ) -> InteractionDocument:
     names = {line["name"] for line in lines if line["channel"] != "note"}
     for meeting_event in events:
@@ -58,9 +66,10 @@ def metadata(
             and boundary.start <= at(meeting_event) <= boundary.end
         ):
             names.update(meeting_event.get("names", []))
-    # Labels, not people: unknown remote speech, the room of a recorder, and
-    # the unset owner name.
-    names -= {"Others", ROOM, InteractionsConfig.model_fields["owner_name"].default}
+    # Labels, not people: unknown remote speech, the room of a recorder, the
+    # unset owner name, and each unknown voice's `Speaker N`.
+    names -= {OTHERS, ROOM, InteractionsConfig.model_fields["owner_name"].default}
+    names = {name for name in names if not SPEAKER.fullmatch(name)}
     meeting = MeetingInfo.model_validate(boundary.meeting) if boundary.meeting else None
     return InteractionDocument(
         id=boundary.id,
@@ -73,8 +82,24 @@ def metadata(
         meeting=meeting,
         participants=sorted(names),
         calendar=block(event, zone),
+        diarization=cluster_block(voices),
         title=title(boundary.meeting, event),
     )
+
+
+def cluster_block(voices: Voices | None) -> dict[str, ClusterMatch] | None:
+    """`c0 -> {label, name, score, source}` for the vault agent (ADR-0028)."""
+    if voices is None or not voices.clusters:
+        return None
+    return {
+        cluster: ClusterMatch(
+            label=info.label,
+            name=info.name,
+            score=info.score,
+            source=info.source,
+        )
+        for cluster, info in voices.clusters.items()
+    }
 
 
 def block(event: CalendarEvent | None, zone: tzinfo) -> CalendarMatch | None:
@@ -101,11 +126,13 @@ def heading(title: str | None, start: datetime, zone: tzinfo) -> str:
 def render(
     meta: InteractionDocument, heading: str, lines: list[Record], zone: tzinfo
 ) -> str:
+    document = meta.model_dump(mode="json")
+    if document.get("diarization") is None:
+        # With diarization off the document is byte-identical to v1.
+        document.pop("diarization", None)
     return (
         "---\n"
-        + yaml.safe_dump(
-            meta.model_dump(mode="json"), allow_unicode=True, sort_keys=False
-        )
+        + yaml.safe_dump(document, allow_unicode=True, sort_keys=False)
         + f"---\n\n# {heading}\n\n## Transcript\n\n"
         + transcript(lines, zone, True)
         + "\n"
