@@ -84,6 +84,11 @@ def run(
         limit=limit,
         retry_failed=retry_failed,
     )
+    known = (
+        sorted({person.name for person in sandbox.setup_people(roots, setup)})
+        if setup.kind == "diarization"
+        else None
+    )
     results: list[sandbox.RunResult] = []
     for item in adapter.run(selected, isolated=isolated):
         results.append(item)
@@ -97,6 +102,7 @@ def run(
             lines=item.lines,
             diarize_ms=item.diarize_ms,
             seconds=item.seconds,
+            known=known,
         )
         documents.write_json(
             result_path(roots, item.case, manifest.fingerprint),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -216,6 +217,15 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def people_sha256(setup: Setup) -> str | None:
+    """Hash of the setup's own `people.yaml`, or None when it uses the host's."""
+    chosen = setup.diarization
+    if chosen is None or chosen.people_file is None:
+        return None
+    path = Path(chosen.people_file)
+    return _digest(path.read_bytes()) if path.is_file() else None
+
+
 def glossary_sha256(roots: paths.Roots) -> str:
     found = glossary.path(roots)
     return _digest(found.read_bytes() if found is not None else b"")
@@ -269,6 +279,7 @@ def manifest(setup: Setup, roots: paths.Roots) -> SetupManifest:
             "interactions": interaction_settings(setup, roots),
             "mask": "none" if chosen is None else chosen.mask,
             "records_from": None if chosen is None else chosen.records_from,
+            "people_sha256": people_sha256(setup),
         }
     else:
         asr = setup.asr

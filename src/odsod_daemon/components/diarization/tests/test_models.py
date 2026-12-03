@@ -167,6 +167,21 @@ def test_setup_id_covers_the_knobs_and_embedding_id_does_not():
     assert models.embedding_id(base) == models.embedding_id(retuned)
 
 
+def test_setup_id_covers_every_knob_of_the_analysis():
+    """A sweep of a chunking knob must not read another run's cache."""
+    base = DiarizationConfig()
+    for change in (
+        DiarizationConfig(max_chunk_s=600),
+        DiarizationConfig(min_sample_s=2.0),
+        DiarizationConfig(chunk_link_threshold=0.5),
+    ):
+        assert models.setup_id(base) != models.setup_id(change)
+    # The voiceprint knobs come after the analysis, so they keep its cache.
+    assert models.setup_id(base) == models.setup_id(
+        DiarizationConfig(voiceprint_threshold=0.7, use_signal_samples=True)
+    )
+
+
 def test_embedding_id_covers_the_model(monkeypatch: pytest.MonkeyPatch):
     base = DiarizationConfig()
     monkeypatch.setitem(models.EMBEDDING, "other", models.EMBEDDING["campplus"])

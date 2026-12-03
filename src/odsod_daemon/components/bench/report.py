@@ -213,10 +213,18 @@ def line_state(line: ResultLine) -> LineState:
 def line_states(group: Group, result: BenchResult) -> tuple[LineState | None, ...]:
     """The rows one result gives: masked and unmasked for the line measures.
 
-    A run with no written line still counts its failure, in the plain row.
+    The setup's mask decides, so a failed run still counts on both rows of a
+    fold. An older result without a mask falls back to its written lines.
     """
     if group.measure not in LINE_MEASURES:
         return (None,)
+    mask = result.setup.settings.get("mask")
+    if mask == "all":
+        return ("masked",)
+    if mask in {"fold-1", "fold-2"}:
+        return ("unmasked", "masked")
+    if mask == "none":
+        return ("unmasked",)
     found = {line_state(line) for line in result.lines}
     return tuple(state for state in ("unmasked", "masked") if state in found) or (
         "unmasked",
@@ -229,6 +237,8 @@ class Bucket:
     result: BenchResult
     state: Literal["accepted", "draft"] = "accepted"
     lines: LineState | None = None
+    # The names the setup enrolled; None for a result that does not say.
+    known: list[str] | None = None
     accepted: int = 0
     draft: int = 0
     failed: int = 0
@@ -266,14 +276,18 @@ def _people(roots: paths.Roots) -> list[Person]:
     return [Person.model_validate(item) for item in raw]
 
 
-def known_names(roots: paths.Roots) -> set[str]:
-    """The people a voiceprint may name, and the owner (ADR-0028)."""
+def owner_names(roots: paths.Roots) -> set[str]:
+    """The names the owner's own lines may carry (ADR-0028)."""
     try:
         section = config.section("interactions", InteractionsPeek, roots=roots)
     except config.ConfigError:
         section = InteractionsPeek()
-    names = {person.name for person in _people(roots)}
-    return names | {section.owner_name, *section.owner_aliases}
+    return {section.owner_name, *section.owner_aliases}
+
+
+def known_names(roots: paths.Roots) -> set[str]:
+    """The people a voiceprint may name, and the owner (ADR-0028)."""
+    return {person.name for person in _people(roots)} | owner_names(roots)
 
 
 def _latency(result: BenchResult, case: BenchCase, roots: paths.Roots) -> int | None:
@@ -319,6 +333,7 @@ def _count(
         bucket.latencies.append(float(latency))
     if outcome_has_lines(bucket):
         truth = cases.reference_speakers(roots, case)
+        meeting = cases.case_is_meeting(roots, case)
         for line in result.lines:
             if bucket.lines is not None and line_state(line) != bucket.lines:
                 continue
@@ -332,7 +347,9 @@ def _count(
                     cluster=line.cluster,
                     seconds=line.seconds,
                     case=case.id,
-                    meeting=cases.case_is_meeting(roots, case),
+                    # A masked line has no browser name to fall back on, so
+                    # only a known voice counts there (interactions AC-4).
+                    meeting=meeting and not line.masked,
                 )
             )
         if result.diarize_ms is not None and result.seconds:
@@ -375,7 +392,9 @@ def rows(
                         "accepted",
                         lines,
                     )
-                    bucket = buckets.setdefault(key, Bucket(group, result, lines=lines))
+                    bucket = buckets.setdefault(
+                        key, Bucket(group, result, lines=lines, known=result.known)
+                    )
                     _count(bucket, result, reference, case, roots, counted=accepted)
                     if accepted or not drafts:
                         continue
@@ -387,13 +406,23 @@ def rows(
                         lines,
                     )
                     draft = buckets.setdefault(
-                        key, Bucket(group, result, state="draft", lines=lines)
+                        key,
+                        Bucket(
+                            group,
+                            result,
+                            state="draft",
+                            lines=lines,
+                            known=result.known,
+                        ),
                     )
                     _count(draft, result, reference, case, roots, counted=True)
-    return [_row(bucket, terms, known) for bucket in buckets.values()]
+    owner = owner_names(roots)
+    return [_row(bucket, terms, known, owner) for bucket in buckets.values()]
 
 
-def _row(bucket: Bucket, terms: list[str], known: set[str]) -> ReportRow:
+def _row(
+    bucket: Bucket, terms: list[str], known: set[str], owner: set[str]
+) -> ReportRow:
     group, manifest = bucket.group, bucket.result.setup
     row = ReportRow(
         measure=group.measure,
@@ -411,6 +440,9 @@ def _row(bucket: Bucket, terms: list[str], known: set[str]) -> ReportRow:
         lines=bucket.lines,
     )
     count = bucket.counted
+    # A setup that says which people it enrolled is scored against those, so a
+    # people_file's names count as known; an older result uses the host's file.
+    names = known if bucket.known is None else set(bucket.known) | owner
     if group.measure == "wer" and count:
         value = score.word_error_rate(bucket.references, bucket.outputs)
         row.score = None if value is None else round(value * 100, 2)
@@ -424,13 +456,13 @@ def _row(bucket: Bucket, terms: list[str], known: set[str]) -> ReportRow:
         value = score.lost_rate(bucket.references, bucket.outputs)
         row.score = None if value is None else round(value * 100, 2)
     elif group.measure == "speaker_accuracy" and bucket.speaker:
-        value = score.speaker_accuracy(bucket.speaker, known)
+        value = score.speaker_accuracy(bucket.speaker, names)
         row.score = None if value is None else round(value * 100, 2)
     elif group.measure == "cluster_accuracy" and bucket.speaker:
-        value = score.cluster_accuracy(bucket.speaker, known)
+        value = score.cluster_accuracy(bucket.speaker, names)
         row.score = None if value is None else round(value * 100, 2)
     elif group.measure == "voiceprint_far" and bucket.speaker:
-        value = score.voiceprint_far(bucket.speaker, known)
+        value = score.voiceprint_far(bucket.speaker, names)
         row.score = None if value is None else round(value * 100, 2)
     elif group.measure == "diarize_rtf" and bucket.rtf:
         row.score = score.diarize_rtf(bucket.rtf)

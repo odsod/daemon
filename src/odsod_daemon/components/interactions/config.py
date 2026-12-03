@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from odsod_daemon.components.interactions.contract import SPEAKER_PAD_S
+
 # ADR-0016 "Batch pass" step 6: how a `sys` line combines the browser's
 # speaking signal with diarization. `signals_first` until bench decides.
 SpeakerPrecedence = Literal["signals_first", "voiceprint_first", "cluster_vote"]
@@ -17,7 +19,7 @@ class InteractionsConfig(BaseModel):
     silence_cutoff_s: float = Field(default=300, gt=0)
     meeting_cutoffs: dict[str, float] = {}
     skip_max_lines: int = Field(default=3, ge=0)
-    speaker_pad_s: float = Field(default=0.5, ge=0)
+    speaker_pad_s: float = Field(default=SPEAKER_PAD_S, ge=0)
     echo_threshold: float = Field(default=0.6, ge=0, le=1)
     echo_tolerance_s: float = Field(default=2, ge=0)
     waiting_warn_h: float = Field(default=24, gt=0)

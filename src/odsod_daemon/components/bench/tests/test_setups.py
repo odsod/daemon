@@ -126,3 +126,35 @@ def test_public_url_is_refused():
 def test_live_fingerprint_names_both_setups():
     assert setups.live_fingerprint("a", "b") == "live-a-b"
     assert setups.live_fingerprint(None, None) == "live-none-none"
+
+
+def diarization_setup(**diarization) -> setups.Setup:
+    value = {"settings": {}, "interactions": {}}
+    value.update(diarization)
+    return setups.Setup.model_validate(
+        {
+            "name": "s2",
+            "kind": "diarization",
+            "cases": ["interaction"],
+            "diarization": value,
+        }
+    )
+
+
+def test_a_people_file_hashes_into_the_fingerprint(bench_root):
+    roots = setups.paths.roots()
+    path = bench_root / "people.yaml"
+    path.write_text("- name: Alice\n")
+    base = setups.manifest(
+        diarization_setup(people_file=str(path), records_from="s1"), roots
+    )
+    assert base.settings["people_sha256"]
+
+    path.write_text("- name: Alice\n- name: Bob\n")
+    changed = setups.manifest(
+        diarization_setup(people_file=str(path), records_from="s1"), roots
+    )
+
+    assert base.settings["people_sha256"] != changed.settings["people_sha256"]
+    assert base.fingerprint != changed.fingerprint
+    assert setups.manifest(diarization_setup(), roots).settings["people_sha256"] is None

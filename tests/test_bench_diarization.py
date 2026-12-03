@@ -186,8 +186,7 @@ def test_a_fresh_setup_reads_the_records_of_its_records_from(temp_root, monkeypa
     )
     other = case.model_copy(update={"id": "int-other", "source_id": "other"})
     sandbox.save_case_record(
-        roots,
-        setups.manifest(source, roots).fingerprint,
+        sandbox.records_directory(roots, source),
         other,
         {
             "outcome": "ok",
