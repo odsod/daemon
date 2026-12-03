@@ -42,17 +42,19 @@ them.
 
 | Interface                                                             | Writer                                                  | Readers                                                                  |
 | --------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------ |
-| Audio buffer                                                          | capture                                                 | speech, dictation and control (file size only), bench; retention deletes |
+| Audio buffer                                                          | capture                                                 | speech, dictation, diarization, control (file size only), bench; retention deletes |
 | `events/capture/`                                                     | capture                                                 | transcript, interactions                                                 |
 | `CAPTURE_APP_NAME` constant                                           | capture (`contract.py`)                                 | dictation (skips capture's own PipeWire streams)                         |
-| `events/signals/`                                                     | signals                                                 | transcript, interactions                                                 |
+| `events/signals/`                                                     | signals                                                 | transcript, interactions, diarization                                    |
 | `events/calendar/`                                                    | calendar (base only)                                    | interactions                                                             |
 | `events/user/`                                                        | transcript (`note`, `pin`), control (`pause`, `resume`) | transcript, interactions                                                 |
 | `utterances/ambient/`                                                 | speech                                                  | transcript, interactions, control                                        |
-| `utterances/dictation/`                                               | dictation                                               | speech, transcript, interactions, control                                |
+| `utterances/dictation/`                                               | dictation                                               | speech, transcript, interactions, diarization, control                   |
 | `coverage/`                                                           | speech                                                  | transcript, interactions, control                                        |
 | `asr/<backend>/`                                                      | speech                                                  | bench                                                                    |
-| `text/`                                                               | speech                                                  | transcript, dictation, interactions, control, bench                      |
+| `text/`                                                               | speech                                                  | transcript, dictation, interactions, diarization, control, bench         |
+| `diarization/`                                                        | diarization                                             | interactions, diarization (centroids across host roots), bench           |
+| `voices/`                                                             | diarization                                             | diarization, bench                                                       |
 | `interactions/`                                                       | interactions                                            | bench                                                                    |
 | `documents/transcripts/`                                              | transcript                                              | publishing                                                               |
 | `documents/interactions/`                                             | interactions                                            | publishing, bench                                                        |
@@ -65,6 +67,7 @@ them.
 | `state/install/current`                                               | install                                                 | control, bench                                                           |
 | `state/install/previous-commit`                                       | install                                                 | control                                                                  |
 | `config/glossary.yaml`                                                | owner                                                   | speech, bench                                                            |
+| `config/people.yaml`                                                  | owner                                                   | diarization, bench                                                       |
 | `speech` config section, prompts `cleanup.md`, `cleanup-dictation.md` | owner (speech owns the schema)                          | speech, bench (sandbox overrides)                                        |
 | Keys package-data constants                                           | keys (`contract.py`)                                    | install (`install --system` builds and installs keys)                    |
 | `inference` config section; server unit facts (`servers/contract.py`) | owner (inference owns the schema); inference            | install (renders the server units), control (expects them)               |
@@ -115,6 +118,7 @@ Required fields per stream. `ts` and `kind` are implied.
 | `coverage/`             | `covered`       | `channel` (`mic`, `sys`), `end`: no utterance of that channel will start before `end`                                                                                        |
 | `asr/<backend>/`        | `asr`           | `input`, `outcome`, `text`, `language` (ISO 639-1), `setup` (fingerprint of model and settings), `ms` (request duration)                                                     |
 | `text/`                 | `text`          | `input`, `outcome`, `channel`, `start`, `end`, `text`, `language`, `raw` (true when cleanup was skipped), `setup` (fingerprint of LLM model, prompt hash and settings), `ms` |
+| `diarization/`          | `diarization`   | `input` (interaction ID), `outcome`, `channel` (`mic`, `sys`), `start`, `end`, `segments`, `clusters`, `setup`, `ms` ([ADR-0028](0028-diarization.md))                       |
 | `interactions/`         | `interaction`   | `id`, `start`, `end`, `outcome` (`ok`, `skipped`, `failed`), `document` (name, when `ok`)                                                                                    |
 | `finished/<source>/`    | `finished`      | `document` (file name), `type` (`transcripts`, `interactions`)                                                                                                               |
 | `published/<target>/`   | `delivery`      | `document`, `target`                                                                                                                                                         |
@@ -189,6 +193,7 @@ precedence of states
 | `no-speaking-indicator` | pipeline | Warning  |
 | `calendar-unavailable`  | calendar | Warning  |
 | `interactions-waiting`  | pipeline | Warning  |
+| `diarization-unavailable` | pipeline | Warning  |
 | `loop-stalled`          | services | Warning  |
 | `mute-failed`           | session  | Warning  |
 | `stale-mutes-cleared`   | session  | Warning  |
@@ -230,6 +235,9 @@ Mic muted as `mic-muted`.
 - `config/glossary.yaml`: entries with `term`, `note` and `heard_as`, most
   important last ([ADR-0021](0021-glossary.md)). speech and bench read it
   through `lib.glossary`.
+- `config/people.yaml`: entries with `name`, `entity`, `aliases` and
+  `voices` references ([ADR-0028](0028-diarization.md)). diarization and
+  bench read it; `odsodctl config check` validates it.
 - `config/prompts/<name>.md`: optional prompt overrides. The subsystem that
   owns the prompt names it.
 
@@ -248,7 +256,7 @@ Mic muted as `mic-muted`.
 | `inference`  | Async clients for whisper-server (and parakeet) and llama-server; URL check; `reachable(url, timeout)`; `is_loopback(url)`; fakes |
 | `systemd`    | Unit states over D-Bus, user and system bus (`ActiveState`, `SubState`, `Result`, `StateChangeTimestamp`); `sd_notify`            |
 | `power`      | `on_mains()` from `/sys/class/power_supply`. Device batteries (scope `Device`, such as a pen or a mouse) do not count             |
-| `download`   | Pinned files: stream, check the SHA-256, rename into place; skip a file of the pinned size. parakeet and inference use it         |
+| `download`   | Pinned files: stream, check the SHA-256, rename into place; skip a file of the pinned size. parakeet, inference and diarization use it |
 | `textmatch`  | `overlap(a, b)`: token overlap of two texts, 0.0 to 1.0. Each caller keeps its own threshold                                      |
 | `cli`        | `--json` output: one result model renders as text or JSON                                                                         |
 
@@ -322,6 +330,8 @@ calendar from a timer.
 | `audio play\|export <id> [--pad]`                  | capture    | Yes      | Re-listen to one utterance                         |
 | `shortcuts`                                        | shortcuts  | Yes      |                                                    |
 | `calendar check`                                   | calendar   | Yes      | Secret state, fetch, events in 24 h; no URL        |
+| `diarize setup\|run`                               | diarization | Yes     | Extra `diarize` ([ADR-0028](0028-diarization.md))  |
+| `voices list\|forget <name>`                       | diarization | Yes     | Inspect or delete stored voiceprint samples        |
 | `bench cases\|list\|run\|accept\|delete\|report`   | bench      | Yes      | Extra `bench`                                      |
 | `install [--system]`                               | install    | No       |                                                    |
 | `inference setup [--check]`                        | inference  | No       | Inference host only; idempotent; no root           |

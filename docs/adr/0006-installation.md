@@ -18,9 +18,12 @@ Proposed
 - `main` is always deployable: `mise run build` gates every merge.
 - The keys service needs root to install. Everything else installs as the
   owner.
-- v1 has no diarization, so the install needs no model download and no
+- v1 had no diarization, so the install needed no model download and no
   secret ([ADR-0002](0002-high-level-architecture.md), owner decision,
-  2026-11-23).
+  2026-11-23). Superseded for diarization by
+  [ADR-0028](0028-diarization.md): `sherpa-onnx` models download through
+  `odsodctl diarize setup` with no secret, and `daemon:setup` installs the
+  `diarize` extra on the base.
 - [ADR-0004](0004-orchestration-with-systemd.md) fixes the units, the pause
   flag and the notify unit. This ADR designs the code that writes them.
 - Before the daemon, the `machine` repo installed the keyboard remapper,
@@ -364,8 +367,9 @@ run = 'sudo "$(command -v odsodctl)" install --system'
   (KDE Wallet), and never unlocks it, so no dialog opens. A locked wallet
   turns the feature off until the owner logs in. The calendar is the first
   user ([ADR-0025](0025-calendar.md), owner decision, 2026-11-28).
-- A later diarization extra needs a Hugging Face token for its gated model.
-  Its ADR decides how the token gets to the host.
+- Superseded by [ADR-0028](0028-diarization.md): the `diarize` extra uses
+  pinned ONNX models through `sherpa-onnx` and needs no Hugging Face token
+  or secret.
 
 #### Migration from the `machine` repo
 
