@@ -2,13 +2,37 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from datetime import datetime, timedelta
+from typing import Any, Literal, Protocol
 
 import yaml
 from pydantic import BaseModel, ConfigDict
 
+from odsod_daemon.lib import clock
+
 Outcome = Literal["ok", "skipped", "failed"]
 EndCause = Literal["silence", "meeting", "pin"] | None
+Record = dict[str, Any]
+
+
+class SpeakerConfig(Protocol):
+    """The `interactions` settings that the browser speaking rule reads."""
+
+    owner_name: str
+    owner_aliases: list[str]
+    speaker_pad_s: float
+
+
+def at(record: Record) -> datetime:
+    return clock.parse_iso(record.get("at", record["ts"]))
+
+
+def key(meeting: Record | None) -> tuple[str, str] | None:
+    return (
+        (meeting["platform"], meeting["code"])
+        if meeting and "platform" in meeting
+        else None
+    )
 
 
 class MeetingRef(BaseModel):
@@ -98,6 +122,38 @@ class InteractionDocument(BaseModel):
 # Public names used by readers in other subsystems.
 InteractionRecord = Interaction
 DocumentMeta = InteractionDocument
+
+
+def browser_seconds(
+    line: Record,
+    meeting: Record | None,
+    events: list[Record],
+    config: SpeakerConfig,
+) -> dict[str, float]:
+    """Seconds of each person's speaking signal inside the padded line."""
+    if not meeting:
+        return {}
+    start = clock.parse_iso(line["start"]) - timedelta(seconds=config.speaker_pad_s)
+    end = clock.parse_iso(line["end"]) + timedelta(seconds=config.speaker_pad_s)
+    changes = sorted(
+        (
+            event
+            for event in events
+            if event["kind"] in {"speaking", "meeting-end"}
+            and key(event) == key(meeting)
+            and at(event) >= at(meeting)
+        ),
+        key=at,
+    )
+    totals: dict[str, float] = {}
+    excluded = {n.casefold() for n in [config.owner_name, *config.owner_aliases]}
+    for index, event in enumerate(changes):
+        stop = at(changes[index + 1]) if index + 1 < len(changes) else end
+        overlap = max(0.0, (min(end, stop) - max(start, at(event))).total_seconds())
+        for name in event.get("names", []):
+            if name.casefold() not in excluded:
+                totals[name] = totals.get(name, 0) + overlap
+    return totals
 
 
 def parse_front_matter(text: str) -> InteractionDocument:

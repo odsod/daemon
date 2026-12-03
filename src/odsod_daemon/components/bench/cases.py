@@ -28,8 +28,7 @@ from odsod_daemon.components.bench.contract import (
     LiveAsr,
     Review,
 )
-from odsod_daemon.components.interactions import speakers
-from odsod_daemon.components.interactions.config import InteractionsConfig
+from odsod_daemon.components.interactions.contract import browser_seconds
 from odsod_daemon.lib import audio, clock, config, documents, paths, streams
 
 POSTROLL_S = 0.150
@@ -547,6 +546,16 @@ def interaction_lines(
 STATE_KINDS = {"meeting-start", "speaking", "participants"}
 
 
+class InteractionsPeek(BaseModel):
+    """The part of the `interactions` section that the coverage rule reads."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    owner_name: str = "Owner"
+    owner_aliases: list[str] = []
+    speaker_pad_s: float = 0.5
+
+
 def interaction_signals(source: paths.Roots, candidate: Candidate) -> list[dict]:
     """The browser's signals in the interaction's range (ADR-0014).
 
@@ -614,7 +623,7 @@ def cdp_coverage(
     lines: list[dict[str, Any]],
     signals: list[dict],
     meeting: dict,
-    owner: InteractionsConfig,
+    owner: InteractionsPeek,
 ) -> list[dict[str, Any]]:
     """How much of each `sys` line the browser names, without padding."""
     exact = owner.model_copy(update={"speaker_pad_s": 0})
@@ -625,7 +634,7 @@ def cdp_coverage(
         seconds = (
             clock.parse_iso(line["end"]) - clock.parse_iso(line["start"])
         ).total_seconds()
-        totals = speakers.browser_seconds(line, meeting, signals, exact)
+        totals = browser_seconds(line, meeting, signals, exact)
         named = sum(totals.values())
         top = max(totals, key=lambda name: totals[name], default=None)
         top_s = totals.get(top, 0.0) if top is not None else 0.0
@@ -662,7 +671,7 @@ def write_interaction_case(
     documents.write_json(directory / "lines.json", {"lines": lines})
     documents.write_json(directory / "signals.json", {"signals": signals})
     if candidate.meeting is not None:
-        owner = InteractionsConfig.model_validate(
+        owner = InteractionsPeek.model_validate(
             setups.host_section(roots, "interactions")
         )
         coverage = cdp_coverage(lines, signals, candidate.meeting, owner)
@@ -733,7 +742,11 @@ def from_sources(
                 continue
             known.add((host, item.source_id))
             directory = write_case(
-                roots, interaction, reference=item.reference, source=host_roots, host=host
+                roots,
+                interaction,
+                reference=item.reference,
+                source=host_roots,
+                host=host,
             )
             written.append(directory.name)
             continue

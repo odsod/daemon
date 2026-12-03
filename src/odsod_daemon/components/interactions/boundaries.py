@@ -4,19 +4,14 @@ import bisect
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 from odsod_daemon.components.interactions.config import InteractionsConfig
-from odsod_daemon.components.interactions.contract import EndCause
+from odsod_daemon.components.interactions.contract import EndCause, Record, at, key
 from odsod_daemon.lib import audio, clock
 
-Record = dict[str, Any]
 # Only these events hold an interaction open or close it.
 BOUNDARY_EVENTS = frozenset({"pin", "meeting-start", "meeting-end"})
-
-
-def at(record: Record) -> datetime:
-    return clock.parse_iso(record.get("at", record["ts"]))
 
 
 class Timeline:
@@ -83,14 +78,6 @@ class Timeline:
 def meeting_at(events: Iterable[Record] | Timeline, moment: datetime) -> Record | None:
     timeline = events if isinstance(events, Timeline) else Timeline(events)
     return timeline.meeting_at(moment)
-
-
-def key(meeting: Record | None) -> tuple[str, str] | None:
-    return (
-        (meeting["platform"], meeting["code"])
-        if meeting and "platform" in meeting
-        else None
-    )
 
 
 def same_meeting_open(

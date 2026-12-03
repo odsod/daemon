@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import numpy as np
 
@@ -19,8 +19,9 @@ from odsod_daemon.components.diarization.contract import (
     DiarizationRecord,
     Segment,
 )
-from odsod_daemon.components.interactions.boundaries import Record, at, key
+from odsod_daemon.components.interactions.boundaries import Record
 from odsod_daemon.components.interactions.config import InteractionsConfig
+from odsod_daemon.components.interactions.contract import browser_seconds
 from odsod_daemon.lib import clock
 
 # A recorder root's mic hears everyone at the table (ADR-0026).
@@ -110,38 +111,6 @@ def assign(
         else:
             result.append(None)
     return result
-
-
-def browser_seconds(
-    line: Record,
-    meeting: Record | None,
-    events: list[Record],
-    config: InteractionsConfig,
-) -> dict[str, float]:
-    """Seconds of each person's speaking signal inside the padded line."""
-    if not meeting:
-        return {}
-    start = clock.parse_iso(line["start"]) - timedelta(seconds=config.speaker_pad_s)
-    end = clock.parse_iso(line["end"]) + timedelta(seconds=config.speaker_pad_s)
-    changes = sorted(
-        (
-            e
-            for e in events
-            if e["kind"] in {"speaking", "meeting-end"}
-            and key(e) == key(meeting)
-            and at(e) >= at(meeting)
-        ),
-        key=at,
-    )
-    totals: dict[str, float] = {}
-    excluded = {n.casefold() for n in [config.owner_name, *config.owner_aliases]}
-    for i, event in enumerate(changes):
-        stop = at(changes[i + 1]) if i + 1 < len(changes) else end
-        overlap = max(0.0, (min(end, stop) - max(start, at(event))).total_seconds())
-        for name in event.get("names", []):
-            if name.casefold() not in excluded:
-                totals[name] = totals.get(name, 0) + overlap
-    return totals
 
 
 def browser_name(
