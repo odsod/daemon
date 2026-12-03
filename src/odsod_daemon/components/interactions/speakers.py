@@ -53,6 +53,11 @@ class Voices:
         info = self.clusters.get(cluster or "")
         return info.label if info is not None else None
 
+    def name(self, cluster: str | None) -> str | None:
+        """The person a print named, or None while the voice is unknown."""
+        info = self.clusters.get(cluster or "")
+        return info.name if info is not None else None
+
 
 def assign(
     lines: list[tuple[float, float]],
@@ -169,21 +174,24 @@ def speaker(
     mic_name: str | None = None,
     *,
     recorder: bool = False,
+    voiceprint: str | None = None,
     label: str | None = None,
     vote_name: str | None = None,
 ) -> str:
     """The name of one line: channel first, then the precedence rule.
 
-    ``label`` is the cluster's label (a name or `Speaker N`), ``vote_name`` the
-    browser name that holds the cluster under `cluster_vote`. Without
-    diarization both are None and the result is what it always was.
+    ``voiceprint`` is the person a print named, ``label`` the cluster's label
+    (that name or `Speaker N`), and ``vote_name`` the browser name that holds
+    the cluster under `cluster_vote`. Without diarization all three are None
+    and the result is what it always was.
     """
     if line["channel"] == "mic":
         # Desktop mic is the owner; a recorder's mic hears the whole table.
         return (label or ROOM) if recorder else (mic_name or config.owner_name)
     browser = browser_name(line, meeting, events, config)
     if config.speaker_precedence == "voiceprint_first":
-        return label or browser or OTHERS
+        # The print first, then the browser, then `Speaker N`.
+        return voiceprint or browser or label or OTHERS
     if config.speaker_precedence == "cluster_vote":
         return vote_name or label or browser or OTHERS
     return browser or label or OTHERS
@@ -206,18 +214,23 @@ def name(
     The same line dicts come back, updated in place and in order.
     """
     speech = [line for line in lines if line["channel"] != "note"]
-    spans = [
-        (
-            (clock.parse_iso(line["start"]) - start).total_seconds(),
-            (clock.parse_iso(line["end"]) - start).total_seconds(),
-        )
-        for line in speech
+    clusters: list[str | None] = [None] * len(speech)
+    # Diarization covers one channel: a recorder's mic, a desktop's sys. A
+    # desktop mic line is the owner and never carries a cluster.
+    diarized = "mic" if recorder else "sys"
+    targets = [
+        index for index, line in enumerate(speech) if line["channel"] == diarized
     ]
-    clusters = (
-        assign(spans, voices.segments)
-        if voices is not None and voices.segments
-        else [None] * len(speech)
-    )
+    if voices is not None and voices.segments and targets:
+        spans = [
+            (
+                (clock.parse_iso(speech[index]["start"]) - start).total_seconds(),
+                (clock.parse_iso(speech[index]["end"]) - start).total_seconds(),
+            )
+            for index in targets
+        ]
+        for index, cluster in zip(targets, assign(spans, voices.segments), strict=True):
+            clusters[index] = cluster
     votes: dict[str, str | None] = {}
     if voices is not None and config.speaker_precedence == "cluster_vote":
         totals: dict[str, dict[str, float]] = {}
@@ -240,6 +253,7 @@ def name(
             config,
             mic_name,
             recorder=recorder,
+            voiceprint=voices.name(cluster) if voices is not None else None,
             label=voices.label(cluster) if voices is not None else None,
             vote_name=votes.get(cluster or ""),
         )

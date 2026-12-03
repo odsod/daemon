@@ -195,10 +195,12 @@ def browser_events(names, seconds=-5):
         ("signals_first", None, "Speaker 1", "Speaker 1"),
         ("signals_first", None, None, OTHERS),
         ("signals_first", "Alice", None, "Alice"),
-        # voiceprint_first: the print first, then the browser.
-        ("voiceprint_first", "Alice", "Bob", "Bob"),
+        # voiceprint_first: the print first, then the browser, then the label
+        # (`Speaker N`) and finally Others.
+        ("voiceprint_first", "Alice", "Bob", "Alice"),
         ("voiceprint_first", "Alice", None, "Alice"),
-        ("voiceprint_first", "Alice", "Speaker 1", "Speaker 1"),
+        ("voiceprint_first", "Alice", "Speaker 1", "Alice"),
+        ("voiceprint_first", None, "Speaker 1", "Speaker 1"),
         ("voiceprint_first", None, None, OTHERS),
     ],
 )
@@ -226,6 +228,46 @@ def test_a_sys_line_follows_the_precedence(precedence, browser, label, expected)
         recorder=False,
     )
     assert lines[0]["name"] == expected
+
+
+@pytest.mark.parametrize(
+    "precedence,browser,expected",
+    [
+        ("voiceprint_first", "Alice", "Bob"),
+        ("voiceprint_first", None, "Bob"),
+        ("signals_first", "Alice", "Alice"),
+        ("signals_first", None, "Bob"),
+    ],
+)
+def test_voiceprint_first_puts_a_named_print_before_the_browser(
+    precedence, browser, expected
+):
+    config = InteractionsConfig(speaker_precedence=precedence)
+    meeting_record = meeting()
+    events = [meeting_record]
+    if browser:
+        events.append(event("speaking", -5, platform="meet", code="x", names=[browser]))
+    voices = Voices(
+        clusters={"c0": ClusterInfo(label="Bob", name="Bob", duration_s=10)},
+        segments=[segment("c0", 0, 10)],
+    )
+    lines = name(
+        [dict(utterance())], NOW, meeting_record, events, config, voices=voices
+    )
+    assert lines[0]["name"] == expected
+
+
+def test_a_desktop_mic_line_gets_no_cluster():
+    """A desktop root diarizes sys only (ADR-0028): the owner keeps no spk."""
+    mic = dict(utterance(channel="mic"), id="mic-0")
+    voices = Voices(clusters=clusters("Alice"), segments=[segment("c0", 0, 10)])
+    lines = name([mic], NOW, None, [], C, voices=voices)
+    assert "cluster" not in lines[0]
+    assert lines[0]["name"] == "Owner"
+
+    # A recorder's mic is the diarized channel, so it does carry one.
+    lines = name([dict(mic)], NOW, None, [], C, ROOM, recorder=True, voices=voices)
+    assert lines[0]["cluster"] == "c0" and lines[0]["name"] == "Alice"
 
 
 def test_cluster_vote_takes_the_browser_name_at_sixty_percent():

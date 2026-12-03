@@ -4,8 +4,10 @@ import asyncio
 import bisect
 import json
 import os
+from contextlib import suppress
 from datetime import timedelta
 from pathlib import Path
+from weakref import WeakKeyDictionary
 from zoneinfo import ZoneInfo
 
 from odsod_daemon.components.interactions import batch, diarize
@@ -36,8 +38,11 @@ CALENDAR = "events/calendar"
 # batch work, so a boundary found up to 30 s late costs nothing.
 DETECT_EVERY_S = 30.0
 # One diarization child process at a time, across every host root of this
-# base (ADR-0028). Every worker of the service shares this one.
-DIARIZE_LOCK = asyncio.Semaphore(1)
+# base (ADR-0028). The lock belongs to the event loop, so separate loops (and
+# tests) never share it.
+_DIARIZE_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    WeakKeyDictionary()
+)
 BOUNDARY_KINDS = {
     "utterance",
     "covered",
@@ -49,6 +54,15 @@ BOUNDARY_KINDS = {
     "stop",
     "interaction",
 }
+
+
+def diarize_lock() -> asyncio.Semaphore:
+    """The child-process lock of the running loop, shared by every host root."""
+    loop = asyncio.get_running_loop()
+    lock = _DIARIZE_LOCKS.get(loop)
+    if lock is None:
+        lock = _DIARIZE_LOCKS[loop] = asyncio.Semaphore(1)
+    return lock
 
 
 def local_zone() -> ZoneInfo:
@@ -258,7 +272,7 @@ class Worker:
                 self.host,
                 self.diarize,
                 self.config,
-                semaphore=DIARIZE_LOCK,
+                semaphore=diarize_lock(),
                 health=self.health,
             )
         finally:
@@ -291,8 +305,13 @@ class Worker:
             if self.diarize_task is None:
                 self.diarize_task = asyncio.create_task(self._run_diarize(boundary))
             return False, None
-        if record is not None and record.outcome == "failed":
-            diarize.failed(boundary, "the record says failed", self.health)
+        if (
+            record is not None
+            and record.outcome == "failed"
+            and boundary.id not in self.diarize_tried
+        ):
+            # The child of this pass already wrote its own, better message.
+            diarize.failed(boundary, record.error or "diarization failed", self.health)
         return True, Voices.of(record)
 
     def step(self) -> bool:
@@ -309,11 +328,11 @@ class Worker:
         boundary = todo[0]
         done = self.view.finished
         events = data["events/signals"] + data["events/user"]
-        ready, voices = self.voices(boundary, events)
-        if not ready:
-            # The loop awaits the child, then calls step again to write.
-            return True
         try:
+            ready, voices = self.voices(boundary, events)
+            if not ready:
+                # The loop awaits the child, then calls step again to write.
+                return True
             batch.process(
                 boundary,
                 data["text"],
@@ -357,15 +376,26 @@ class Worker:
         )
 
 
+async def _cancel(task: asyncio.Task | None) -> None:
+    """Stop a diarization task and wait for it, on shutdown too."""
+    if task is None:
+        return
+    task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
+
+
 async def run(settings: InteractionsConfig, *, once: bool = False) -> None:
     worker = Worker(settings, paths.roots())
+    running: asyncio.Task | None = None
     try:
         while True:
             if not once:
                 worker.view.refresh()
-            task = worker.take_diarize_task()
-            if task is not None:
-                await task
+            running = worker.take_diarize_task()
+            if running is not None:
+                await running
+                running = None
                 continue
             if worker.step():
                 # Yield, so a backlog does not starve the other components.
@@ -380,4 +410,7 @@ async def run(settings: InteractionsConfig, *, once: bool = False) -> None:
             except TimeoutError:
                 pass
     finally:
+        # A cancelled pass leaves no CPU-bound child behind.
+        await _cancel(running)
+        await _cancel(worker.take_diarize_task())
         await worker.view.close()
