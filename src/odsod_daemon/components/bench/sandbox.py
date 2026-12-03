@@ -390,6 +390,55 @@ def _host_people(roots: paths.Roots) -> list[Person]:
     return [Person.model_validate(item) for item in raw]
 
 
+def _host_roots(roots: paths.Roots) -> list[tuple[str, paths.Roots]]:
+    """This root, then every satellite host root on the base (ADR-0024)."""
+    common = setups.host_section(roots, "common")
+    found = [(str(common.get("host") or "unknown"), roots)]
+    for name in paths.satellites(state=roots.state):
+        state = roots.state / paths.HOSTS / name
+        found.append(
+            (name, paths.Roots(state=state, run=state / "run", config=roots.config))
+        )
+    return found
+
+
+def _write_diarization_records(
+    base: Path, roots: paths.Roots, case: BenchCase, entries: list[Person]
+) -> None:
+    """Copy the `diarization/` records the references point at.
+
+    The case's own record stays out (leave-one-out), so nothing matches its
+    own recording.
+    """
+    wanted = {voice.interaction for person in entries for voice in person.voices}
+    for host, root in _host_roots(roots):
+        directory = root.state / "diarization"
+        if not directory.is_dir():
+            continue
+        target = (
+            base / "state/diarization"
+            if host == case.host
+            else base / "state/hosts" / paths.check_host(host) / "diarization"
+        )
+        for path in sorted(directory.glob("*.jsonl")):
+            records = [
+                record
+                for record in streams.read_day(path)
+                if record.get("input") in wanted
+                and record.get("outcome") == "ok"
+                and not (host == case.host and record.get("input") == case.source_id)
+            ]
+            if not records:
+                continue
+            documents.write(
+                target / path.name,
+                "".join(
+                    json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+                    for record in records
+                ),
+            )
+
+
 def _host_voices(roots: paths.Roots) -> dict[str, list[dict[str, Any]]]:
     found: dict[str, list[dict[str, Any]]] = {}
     directory = roots.state / "voices"
@@ -438,6 +487,7 @@ def _write_diarization_config(
                 for record in kept
             ),
         )
+    _write_diarization_records(base, roots, case, entries)
     models = roots.state / "models"
     if models.is_dir():
         (base / "state").mkdir(parents=True, exist_ok=True)
@@ -450,20 +500,50 @@ def _write_diarization_audio(
     case: BenchCase,
     channel: str,
     start: datetime,
-    lines: list[dict[str, Any]],
 ) -> datetime:
-    """Write the case audio and its speech, and return the case's end."""
+    """Write the case audio at its synthetic time. Return its end."""
     write_pcm(base / "state", channel, start, _pcm(directory / f"{channel}.wav"))
-    origin, begin = clock.parse_iso(case.start), start
+    return start + (clock.parse_iso(case.end) - clock.parse_iso(case.start))
+
+
+def _shift(record: dict[str, Any], delta: timedelta) -> dict[str, Any]:
+    """Move a signal record to the case's synthetic time."""
+    value = dict(record)
+    for key in ("at", "ts"):
+        text = value.get(key)
+        if not isinstance(text, str):
+            continue
+        try:
+            value[key] = clock.iso(clock.parse_iso(text) + delta)
+        except ValueError:
+            continue
+    return value
+
+
+def _write_diarization_speech(
+    base: Path,
+    directory: Path,
+    case: BenchCase,
+    channel: str,
+    start: datetime,
+    lines: list[dict[str, Any]],
+) -> None:
+    """Write the case's speech, coverage and browser signals.
+
+    Called after `diarize run`, so its harvest step never sees the case's own
+    lines and cannot match the case against itself.
+    """
+    origin = clock.parse_iso(case.start)
+    delta = start - origin
     end = start + (clock.parse_iso(case.end) - origin)
     for line in lines:
-        at = begin + (clock.parse_iso(line["start"]) - origin)
+        at = start + (clock.parse_iso(line["start"]) - origin)
         stop = at + (clock.parse_iso(line["end"]) - clock.parse_iso(line["start"]))
         record = {
             "ts": clock.iso(stop),
             "kind": "utterance",
             "id": line["id"],
-            "channel": channel,
+            "channel": line.get("channel") or channel,
             "start": clock.iso(at),
             "end": clock.iso(stop),
         }
@@ -484,6 +564,25 @@ def _write_diarization_audio(
                 "ms": 10,
             },
         )
+    path = directory / "signals.json"
+    found: Any = []
+    if path.exists():
+        value = json.loads(path.read_text(encoding="utf-8"))
+        found = value.get("signals") if isinstance(value, dict) else value
+    signals: list[Any] = found if isinstance(found, list) else []
+    for signal in signals or []:
+        if not isinstance(signal, dict):
+            continue
+        moved = _shift(signal, delta)
+        moment = moved.get("at") or moved.get("ts")
+        if not isinstance(moment, str):
+            continue
+        streams.append(
+            streams.day_path(
+                base / "state/events/signals", clock.parse_iso(moment).date()
+            ),
+            moved,
+        )
     # Coverage past the cutoff closes the trailing interaction (ADR-0016).
     coverage_end = end + timedelta(hours=2)
     for name in audio.channels(base / "state"):
@@ -496,7 +595,6 @@ def _write_diarization_audio(
                 "end": clock.iso(coverage_end),
             },
         )
-    return end
 
 
 def _newest_record(base: Path, ident: str, channel: str) -> dict[str, Any] | None:
@@ -532,15 +630,13 @@ def run_diarization(
 ) -> RunResult:
     """Run `diarize run` and `interactions --once` for one interaction case.
 
-    One sandbox per case: the case's own references and voice samples are
-    left out, so nothing matches its own recording (ADR-0028).
+    One sandbox per case: the case's own references, records and voice
+    samples are left out, so nothing matches its own recording (ADR-0028).
     """
     directory = bench_cases.case_dir(roots, case.id)
     lines = case_lines(roots, case)
-    seconds = sum(
-        (clock.parse_iso(line["end"]) - clock.parse_iso(line["start"])).total_seconds()
-        for line in lines
-    )
+    # `diarize run` processes the whole interaction range (benchmarking PRD).
+    seconds = (clock.parse_iso(case.end) - clock.parse_iso(case.start)).total_seconds()
     if not lines:
         return RunResult(case=case, outcome="failed", error="no lines.json")
     channel = diarized_channel(directory)
@@ -548,10 +644,18 @@ def run_diarization(
     try:
         for name in ("state", "run", "config"):
             (base / name).mkdir(parents=True, exist_ok=True)
+        if channel == "mic":
+            # A recorder root hears the mic only (ADR-0028).
+            (base / "state/events/recorder").mkdir(parents=True, exist_ok=True)
         _write_diarization_config(base, roots, setup, case)
         start = audio.hour_start(clock.utc_now()) - timedelta(days=1)
-        end = _write_diarization_audio(base, directory, case, channel, start, lines)
-        ident = interaction_id(start)
+        end = _write_diarization_audio(base, directory, case, channel, start)
+        # The interaction ID is the first utterance's start (ADR-0003), which
+        # is not the case start when the range opens with silence.
+        first = start + (
+            clock.parse_iso(lines[0]["start"]) - clock.parse_iso(case.start)
+        )
+        ident = interaction_id(first)
         interactions = setups.interaction_settings(setup, roots)
         argv = [
             "diarize",
@@ -573,6 +677,7 @@ def run_diarization(
             argv += ["--owner-alias", str(alias)]
         error = call(argv, base, timeout_s=DIARIZE_TIMEOUT_S, label="diarize")
         if error is None:
+            _write_diarization_speech(base, directory, case, channel, start, lines)
             error = call(
                 ["run", "interactions", "--once"],
                 base,

@@ -94,9 +94,13 @@ def splice(
         offset = windows[min(used.get(reader, 0), len(windows) - 1)][0]
         used[reader] = used.get(reader, 0) + 1
         low = round(offset * SECOND)
-        pieces.append(pcm_of(fixture)[low : low + round(length * SECOND)])
-        spans.append((reader, cursor, length))
-        cursor += length
+        piece = pcm_of(fixture)[low : low + round(length * SECOND)]
+        pieces.append(piece)
+        # The fixture may end before the requested length: the span follows
+        # what was really cut.
+        actual = piece.size / SECOND
+        spans.append((reader, cursor, actual))
+        cursor += actual
     return np.concatenate(pieces), spans
 
 

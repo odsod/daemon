@@ -151,7 +151,15 @@ def speech_settings(setup: Setup, roots: paths.Roots) -> dict[str, Any]:
 
 def diarization_settings(setup: Setup, roots: paths.Roots) -> dict[str, Any]:
     """The host ``diarization`` section with the setup overrides applied."""
-    overrides = {} if setup.diarization is None else setup.diarization.settings
+    overrides = dict({} if setup.diarization is None else setup.diarization.settings)
+    chosen = setup.diarization
+    if chosen is not None:
+        # The manifest records these top-level keys, so the sandbox must run
+        # them too.
+        if chosen.embedding_model is not None:
+            overrides["embedding_model"] = chosen.embedding_model
+        if chosen.segmentation_model is not None:
+            overrides["segmentation_model"] = chosen.segmentation_model
     return merge(host_section(roots, "diarization"), overrides)
 
 
@@ -163,12 +171,10 @@ def interaction_settings(setup: Setup, roots: paths.Roots) -> dict[str, Any]:
 
 def diarization_model(setup: Setup, roots: paths.Roots) -> ModelRef:
     """The embedding model and segmentation model this setup runs."""
-    host = diarization_settings(setup, roots)
-    chosen = setup.diarization or DiarizationSetup()
+    chosen = diarization_settings(setup, roots)
     return ModelRef(
-        name=chosen.embedding_model or str(host.get("embedding_model") or "unknown"),
-        revision=chosen.segmentation_model
-        or str(host.get("segmentation_model") or "unknown"),
+        name=str(chosen.get("embedding_model") or "unknown"),
+        revision=str(chosen.get("segmentation_model") or "unknown"),
     )
 
 
