@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 OVERRIDE = "ODSOD_DAEMON_ROOT"
+DIARIZE_CACHE = "ODSOD_DAEMON_DIARIZE_CACHE"
+"""A directory of saved diarization analyses; the bench sandbox sets it."""
 HOSTS = "hosts"
 HOST_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 
