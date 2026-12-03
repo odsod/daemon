@@ -8,6 +8,18 @@ from pydantic import BaseModel, ConfigDict
 
 CaseKind = Literal["ambient", "dictation", "interaction"]
 Outcome = Literal["ok", "empty", "failed"]
+Measure = Literal[
+    "wer",
+    "glossary",
+    "latency",
+    "phantom",
+    "lost",
+    "speaker_accuracy",
+    "cluster_accuracy",
+    "voiceprint_far",
+    "diarize_rtf",
+]
+Unit = Literal["%", "ms", "rtf"]
 
 
 class BenchCase(BaseModel):
@@ -36,7 +48,7 @@ class SetupManifest(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     name: str
-    kind: Literal["asr", "pipeline"]
+    kind: Literal["asr", "pipeline", "diarization"]
     model: ModelRef
     llm: ModelRef | None = None
     prompt_sha256: str | None = None
@@ -44,6 +56,17 @@ class SetupManifest(BaseModel):
     settings: dict[str, Any] = {}
     commit: str | None = None
     fingerprint: str
+
+
+class ResultLine(BaseModel):
+    """One transcript line of a written document (interaction results)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    seconds: float
+    name: str
+    cluster: str | None = None
 
 
 class BenchResult(BaseModel):
@@ -55,6 +78,11 @@ class BenchResult(BaseModel):
     latency_ms: int | None = None
     error: str | None = None
     ts: str
+    # Interaction results: the produced lines, diarization time and the
+    # case's speech seconds, so the report can score speaker measures.
+    lines: list[ResultLine] = []
+    diarize_ms: int | None = None
+    seconds: float | None = None
 
 
 class Review(BaseModel):
@@ -94,7 +122,7 @@ class ReportRow(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    measure: Literal["wer", "glossary", "latency", "phantom", "lost"]
+    measure: Measure
     group: str
     setup: str
     fingerprint: str
@@ -102,7 +130,7 @@ class ReportRow(BaseModel):
     draft: int
     failed: int
     score: float | None
-    unit: Literal["%", "ms"]
+    unit: Unit
     target: float | None
     criterion: str
     state: Literal["accepted", "draft"] = "accepted"

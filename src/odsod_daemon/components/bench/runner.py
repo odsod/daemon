@@ -6,7 +6,11 @@ from dataclasses import dataclass
 
 from odsod_daemon.components.bench import cases as bench_cases
 from odsod_daemon.components.bench import sandbox, setups
-from odsod_daemon.components.bench.adapters import Adapter, SandboxAdapter
+from odsod_daemon.components.bench.adapters import (
+    Adapter,
+    DiarizationAdapter,
+    SandboxAdapter,
+)
 from odsod_daemon.components.bench.contract import BenchCase, BenchResult
 from odsod_daemon.lib import clock, documents, paths
 
@@ -67,7 +71,11 @@ def run(
 ) -> Summary:
     """Run the setup over every selected case and write one result each."""
     manifest = setups.manifest(setup, roots)
-    adapter = SandboxAdapter(setup, manifest, roots)
+    adapter: Adapter = (
+        DiarizationAdapter(setup, manifest, roots)
+        if setup.kind == "diarization"
+        else SandboxAdapter(setup, manifest, roots)
+    )
     selected = select(
         roots,
         adapter,
@@ -86,6 +94,9 @@ def run(
             latency_ms=item.latency_ms,
             error=item.error,
             ts=clock.iso(),
+            lines=item.lines,
+            diarize_ms=item.diarize_ms,
+            seconds=item.seconds,
         )
         documents.write_json(
             result_path(roots, item.case, manifest.fingerprint),

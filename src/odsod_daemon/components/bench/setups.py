@@ -6,7 +6,7 @@ import hashlib
 import json
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from odsod_daemon.components.bench.contract import CaseKind, ModelRef, SetupManifest
 from odsod_daemon.components.install.contract import InstallRecord
@@ -46,14 +46,40 @@ class CleanupSetup(BaseModel):
         return None if value is None else inference.check_url(value)
 
 
+class DiarizationSetup(BaseModel):
+    """The `diarization` setup kind: both config sections it overrides."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Null takes the host's `diarization` section.
+    embedding_model: str | None = None
+    segmentation_model: str | None = None
+    # Overrides of the `diarization` section, key by key.
+    settings: dict[str, Any] = Field(default_factory=dict)
+    # Overrides of the `interactions` section: `speaker_precedence` lives here.
+    interactions: dict[str, Any] = Field(default_factory=dict)
+
+
 class Setup(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
-    kind: Literal["asr", "pipeline"]
+    kind: Literal["asr", "pipeline", "diarization"]
     cases: list[CaseKind] = Field(default_factory=lambda: ["ambient", "dictation"])
-    asr: AsrSetup
+    asr: AsrSetup | None = None
     cleanup: CleanupSetup | None = None
+    diarization: DiarizationSetup | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> Setup:
+        if self.kind == "diarization":
+            if self.diarization is None:
+                raise ValueError("a diarization setup needs its diarization section")
+            if "interaction" not in self.cases:
+                raise ValueError("a diarization setup runs interaction cases")
+        elif self.asr is None:
+            raise ValueError("an asr or pipeline setup needs its asr section")
+        return self
 
 
 class CaseTargets(BaseModel):
@@ -108,12 +134,66 @@ def host_speech(roots: paths.Roots) -> dict[str, Any]:
     return section if isinstance(section, dict) else {}
 
 
+def host_section(roots: paths.Roots, name: str) -> dict[str, Any]:
+    section = host_config(roots).get(name, {})
+    return section if isinstance(section, dict) else {}
+
+
 def speech_settings(setup: Setup, roots: paths.Roots) -> dict[str, Any]:
     """The host ``speech`` section with the setup overrides applied."""
+    if setup.asr is None:
+        return {}
     settings = merge(host_speech(roots), setup.asr.settings)
     if setup.kind == "pipeline" and setup.cleanup is not None:
         settings = merge(settings, setup.cleanup.settings)
     return settings
+
+
+def diarization_settings(setup: Setup, roots: paths.Roots) -> dict[str, Any]:
+    """The host ``diarization`` section with the setup overrides applied."""
+    overrides = {} if setup.diarization is None else setup.diarization.settings
+    return merge(host_section(roots, "diarization"), overrides)
+
+
+def interaction_settings(setup: Setup, roots: paths.Roots) -> dict[str, Any]:
+    """The host ``interactions`` section with the setup overrides applied."""
+    overrides = {} if setup.diarization is None else setup.diarization.interactions
+    return merge(host_section(roots, "interactions"), overrides)
+
+
+def diarization_model(setup: Setup, roots: paths.Roots) -> ModelRef:
+    """The embedding model and segmentation model this setup runs."""
+    host = diarization_settings(setup, roots)
+    chosen = setup.diarization or DiarizationSetup()
+    return ModelRef(
+        name=chosen.embedding_model or str(host.get("embedding_model") or "unknown"),
+        revision=chosen.segmentation_model
+        or str(host.get("segmentation_model") or "unknown"),
+    )
+
+
+PRECEDENCES = ("signals_first", "voiceprint_first", "cluster_vote")
+
+
+def precedence_setups() -> list[Setup]:
+    """The three `speaker_precedence` rows of the bench grid (ADR-0028).
+
+    They differ only in the `interactions` override, so each gets its own
+    fingerprint and its own report row.
+    """
+    setups = []
+    for precedence in PRECEDENCES:
+        setups.append(
+            Setup(
+                name=f"diarization-{precedence}",
+                kind="diarization",
+                cases=["interaction"],
+                diarization=DiarizationSetup(
+                    interactions={"speaker_precedence": precedence}
+                ),
+            )
+        )
+    return setups
 
 
 def _digest(data: bytes) -> str:
@@ -164,7 +244,20 @@ def _canonical(value: Any) -> str:
 
 def manifest(setup: Setup, roots: paths.Roots) -> SetupManifest:
     """The full setup manifest, with the fingerprint over every field but name."""
-    model = ModelRef(name=setup.asr.model, revision=setup.asr.revision)
+    settings: dict[str, Any]
+    if setup.kind == "diarization":
+        model = diarization_model(setup, roots)
+        settings = {
+            "diarization": diarization_settings(setup, roots),
+            "interactions": interaction_settings(setup, roots),
+        }
+    else:
+        asr = setup.asr
+        model = ModelRef(
+            name="unknown" if asr is None else asr.model,
+            revision=None if asr is None else asr.revision,
+        )
+        settings = speech_settings(setup, roots)
     llm = None
     if setup.kind == "pipeline" and setup.cleanup is not None:
         llm = ModelRef(name=setup.cleanup.model, revision=setup.cleanup.revision)
@@ -174,7 +267,7 @@ def manifest(setup: Setup, roots: paths.Roots) -> SetupManifest:
         "llm": None if llm is None else llm.model_dump(),
         "prompt_sha256": prompt_sha256(setup, roots),
         "glossary_sha256": glossary_sha256(roots),
-        "settings": speech_settings(setup, roots),
+        "settings": settings,
         "commit": commit(roots),
     }
     return SetupManifest(
@@ -184,7 +277,7 @@ def manifest(setup: Setup, roots: paths.Roots) -> SetupManifest:
         llm=llm,
         prompt_sha256=fields["prompt_sha256"],
         glossary_sha256=fields["glossary_sha256"],
-        settings=fields["settings"],
+        settings=settings,
         commit=fields["commit"],
         fingerprint=_digest(_canonical(fields).encode("utf-8"))[:16],
     )

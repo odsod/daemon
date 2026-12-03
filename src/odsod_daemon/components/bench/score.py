@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import math
 import unicodedata
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 
 KEEP = {"'", "-"}
 
@@ -94,3 +96,67 @@ def percentile(values: Sequence[float], quantile: float) -> float | None:
     ordered = sorted(values)
     rank = max(1, math.ceil(quantile * len(ordered)))
     return ordered[rank - 1]
+
+
+@dataclass(frozen=True)
+class SpeakerLine:
+    """One transcript line for the speaker measures: truth against output."""
+
+    truth: str
+    produced: str
+    # The produced cluster, scoped to its case (`<case>:<cluster>`).
+    cluster: str
+    seconds: float
+
+
+def speaker_accuracy(lines: Sequence[SpeakerLine]) -> float | None:
+    """Share of speech time with the right name (AC-4, AC-22)."""
+    total = sum(line.seconds for line in lines)
+    if total <= 0:
+        return None
+    right = sum(line.seconds for line in lines if line.produced == line.truth)
+    return right / total
+
+
+def _unknown(lines: Sequence[SpeakerLine], known: set[str]) -> list[SpeakerLine]:
+    return [line for line in lines if line.truth not in known]
+
+
+def cluster_accuracy(lines: Sequence[SpeakerLine], known: set[str]) -> float | None:
+    """Share of unknown-voice time in the right `Speaker N` cluster (AC-22).
+
+    Each produced cluster takes the true name that holds most of its time;
+    the score is the time that mapping gets right.
+    """
+    unknown = _unknown(lines, known)
+    total = sum(line.seconds for line in unknown)
+    if total <= 0:
+        return None
+    votes: dict[str, dict[str, float]] = defaultdict(dict)
+    for line in unknown:
+        weights = votes[line.cluster]
+        weights[line.truth] = weights.get(line.truth, 0.0) + line.seconds
+    mapping = {
+        cluster: max(weights, key=lambda name: weights[name])
+        for cluster, weights in votes.items()
+    }
+    right = sum(line.seconds for line in unknown if mapping[line.cluster] == line.truth)
+    return right / total
+
+
+def voiceprint_far(lines: Sequence[SpeakerLine], known: set[str]) -> float | None:
+    """Share of unknown-voice time given a known person's name (AC-23)."""
+    unknown = _unknown(lines, known)
+    total = sum(line.seconds for line in unknown)
+    if total <= 0:
+        return None
+    wrong = sum(line.seconds for line in unknown if line.produced in known)
+    return wrong / total
+
+
+def diarize_rtf(pairs: Sequence[tuple[float, float]]) -> float | None:
+    """Diarization seconds per audio second, over (ms, seconds) pairs."""
+    audio = sum(seconds for _, seconds in pairs)
+    if audio <= 0:
+        return None
+    return sum(ms / 1000 for ms, _ in pairs) / audio

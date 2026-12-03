@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -9,16 +10,22 @@ import sys
 import tempfile
 import wave
 from collections.abc import Iterator
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
+import yaml
+
+from odsod_daemon.components.bench import cases as bench_cases
 from odsod_daemon.components.bench import setups
 from odsod_daemon.components.bench.contract import (
     BenchCase,
     Outcome,
+    ResultLine,
     SetupManifest,
 )
+from odsod_daemon.components.diarization.contract import Person
 from odsod_daemon.lib import audio, clock, documents, glossary, paths, streams
 
 GAP_S = 5
@@ -36,6 +43,10 @@ class RunResult:
     output: str | None = None
     latency_ms: int | None = None
     error: str | None = None
+    # Interaction results: the document lines, and the diarization time.
+    lines: list[ResultLine] = field(default_factory=list)
+    diarize_ms: int | None = None
+    seconds: float | None = None
 
 
 def console_script() -> str:
@@ -54,14 +65,19 @@ def timeout_for(cases: int) -> float:
     return max(COMMAND_TIMEOUT_S, cases * CASE_TIMEOUT_S)
 
 
-def execute(
-    target: str, base: Path, *, timeout_s: float = COMMAND_TIMEOUT_S
+def call(
+    args: list[str],
+    base: Path,
+    *,
+    timeout_s: float = COMMAND_TIMEOUT_S,
+    label: str | None = None,
 ) -> str | None:
-    """Run ``odsodctl run <target> --once`` in the sandbox. Error line or None."""
+    """Run ``odsodctl <args>`` in the sandbox. Error line or None."""
+    name = label or args[0]
     env = {**os.environ, paths.OVERRIDE: str(base)}
     try:
         completed = subprocess.run(
-            [console_script(), "run", target, "--once"],
+            [console_script(), *args],
             env=env,
             capture_output=True,
             text=True,
@@ -69,7 +85,7 @@ def execute(
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return f"{target}: timed out after {timeout_s:g} s"
+        return f"{name}: timed out after {timeout_s:g} s"
     if completed.returncode == 0:
         return None
     lines = [
@@ -77,7 +93,14 @@ def execute(
         for line in (completed.stderr or completed.stdout).splitlines()
         if line.strip()
     ]
-    return lines[-1] if lines else f"{target}: exit {completed.returncode}"
+    return lines[-1] if lines else f"{name}: exit {completed.returncode}"
+
+
+def execute(
+    target: str, base: Path, *, timeout_s: float = COMMAND_TIMEOUT_S
+) -> str | None:
+    """Run ``odsodctl run <target> --once`` in the sandbox. Error line or None."""
+    return call(["run", target, "--once"], base, timeout_s=timeout_s, label=target)
 
 
 def _pcm(path: Path) -> bytes:
@@ -126,7 +149,7 @@ def _write_config(
     if not isinstance(inference, dict):
         inference = {}
         common["inference"] = inference
-    if setup.asr.whisper_url:
+    if setup.asr is not None and setup.asr.whisper_url:
         inference["whisper_url"] = setup.asr.whisper_url
     if setup.kind == "pipeline" and setup.cleanup and setup.cleanup.llama_url:
         inference["llama_url"] = setup.cleanup.llama_url
@@ -294,3 +317,306 @@ def run(
         finally:
             shutil.rmtree(base, ignore_errors=True)
         yield from results
+
+
+# --- the `diarization` setup kind (ADR-0028 "Names in interactions") ---
+
+DIARIZE_TIMEOUT_S = 1800
+"""One case of diarization, models loaded from the host root."""
+
+
+def interaction_id(start: datetime) -> str:
+    """The interaction ID of a first utterance (ADR-0003)."""
+    moment = start.astimezone(UTC)
+    return moment.strftime("%Y%m%dT%H%M%S.") + f"{moment.microsecond // 1000:03d}Z"
+
+
+def diarized_channel(directory: Path) -> str:
+    """A recorder case has `mic` only and diarizes it; a desktop case `sys`."""
+    return "mic" if not (directory / "sys.wav").exists() else "sys"
+
+
+def case_lines(roots: paths.Roots, case: BenchCase) -> list[dict[str, Any]]:
+    """The document lines of an interaction case: `{id, start, end, ...}`."""
+    path = bench_cases.case_dir(roots, case.id) / "lines.json"
+    if not path.exists():
+        return []
+    value = json.loads(path.read_text(encoding="utf-8"))
+    lines = value.get("lines") if isinstance(value, dict) else value
+    return [line for line in lines or [] if isinstance(line, dict)]
+
+
+def people_without_case(entries: list[Person], case: BenchCase) -> list[Person]:
+    """Drop the case's own `people.yaml` references (leave-one-out)."""
+    kept = []
+    for person in entries:
+        voices = [
+            voice
+            for voice in person.voices
+            if not (voice.host == case.host and voice.interaction == case.source_id)
+        ]
+        kept.append(person.model_copy(update={"voices": voices}))
+    return kept
+
+
+def voices_without_case(
+    records: list[dict[str, Any]], case: BenchCase
+) -> list[dict[str, Any]]:
+    """Drop the `voices/` samples that overlap the case's own range."""
+    begin, end = clock.parse_iso(case.start), clock.parse_iso(case.end)
+    kept = []
+    for record in records:
+        try:
+            start, stop = (
+                clock.parse_iso(record["start"]),
+                clock.parse_iso(record["end"]),
+            )
+        except KeyError, ValueError:
+            kept.append(record)
+            continue
+        if start < end and stop > begin:
+            continue
+        kept.append(record)
+    return kept
+
+
+def _host_people(roots: paths.Roots) -> list[Person]:
+    path = roots.config / "people.yaml"
+    if not path.exists():
+        return []
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        return []
+    return [Person.model_validate(item) for item in raw]
+
+
+def _host_voices(roots: paths.Roots) -> dict[str, list[dict[str, Any]]]:
+    found: dict[str, list[dict[str, Any]]] = {}
+    directory = roots.state / "voices"
+    if not directory.is_dir():
+        return found
+    for path in sorted(directory.glob("*.jsonl")):
+        found[path.name] = streams.read_day(path)
+    return found
+
+
+def _write_diarization_config(
+    base: Path, roots: paths.Roots, setup: setups.Setup, case: BenchCase
+) -> None:
+    conf = setups.host_config(roots)
+    common = conf.get("common")
+    if not isinstance(common, dict):
+        common = {}
+        conf["common"] = common
+    # The case's host is the one the record and the references name.
+    common["host"] = case.host
+    conf["diarization"] = {
+        **setups.diarization_settings(setup, roots),
+        "enabled": True,
+    }
+    conf["interactions"] = setups.interaction_settings(setup, roots)
+    documents.write_json(base / "config/config.json", conf)
+
+    entries = people_without_case(_host_people(roots), case)
+    if entries:
+        documents.write(
+            base / "config/people.yaml",
+            yaml.safe_dump(
+                [person.model_dump(mode="json") for person in entries],
+                allow_unicode=True,
+                sort_keys=False,
+            ),
+        )
+    for name, records in _host_voices(roots).items():
+        kept = voices_without_case(records, case)
+        if not kept:
+            continue
+        documents.write(
+            base / "state/voices" / name,
+            "".join(
+                json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+                for record in kept
+            ),
+        )
+    models = roots.state / "models"
+    if models.is_dir():
+        (base / "state").mkdir(parents=True, exist_ok=True)
+        (base / "state/models").symlink_to(models, target_is_directory=True)
+
+
+def _write_diarization_audio(
+    base: Path,
+    directory: Path,
+    case: BenchCase,
+    channel: str,
+    start: datetime,
+    lines: list[dict[str, Any]],
+) -> datetime:
+    """Write the case audio and its speech, and return the case's end."""
+    write_pcm(base / "state", channel, start, _pcm(directory / f"{channel}.wav"))
+    origin, begin = clock.parse_iso(case.start), start
+    end = start + (clock.parse_iso(case.end) - origin)
+    for line in lines:
+        at = begin + (clock.parse_iso(line["start"]) - origin)
+        stop = at + (clock.parse_iso(line["end"]) - clock.parse_iso(line["start"]))
+        record = {
+            "ts": clock.iso(stop),
+            "kind": "utterance",
+            "id": line["id"],
+            "channel": channel,
+            "start": clock.iso(at),
+            "end": clock.iso(stop),
+        }
+        streams.append(
+            streams.day_path(base / "state/utterances/ambient", at.date()), record
+        )
+        streams.append(
+            streams.day_path(base / "state/text", at.date()),
+            {
+                **record,
+                "kind": "text",
+                "input": line["id"],
+                "outcome": "ok",
+                "text": str(line.get("text") or "Hej"),
+                "language": case.language or "sv",
+                "raw": False,
+                "setup": "bench",
+                "ms": 10,
+            },
+        )
+    # Coverage past the cutoff closes the trailing interaction (ADR-0016).
+    coverage_end = end + timedelta(hours=2)
+    for name in audio.channels(base / "state"):
+        streams.append(
+            streams.day_path(base / "state/coverage", coverage_end.date()),
+            {
+                "ts": clock.iso(coverage_end),
+                "kind": "covered",
+                "channel": name,
+                "end": clock.iso(coverage_end),
+            },
+        )
+    return end
+
+
+def _newest_record(base: Path, ident: str, channel: str) -> dict[str, Any] | None:
+    found = None
+    directory = base / "state/diarization"
+    if not directory.is_dir():
+        return None
+    for path in sorted(directory.glob("*.jsonl")):
+        for record in streams.read_day(path):
+            if record.get("input") != ident or record.get("channel") != channel:
+                continue
+            found = record
+    return found
+
+
+def _written_lines(base: Path) -> dict[str, tuple[str, str | None]]:
+    """The produced document's lines: id -> (name, cluster)."""
+    found: dict[str, tuple[str, str | None]] = {}
+    directory = base / "state/documents/interactions"
+    if not directory.is_dir():
+        return found
+    for path in sorted(directory.glob("*.md")):
+        for line in bench_cases.parse_document(path.read_text(encoding="utf-8")):
+            found[line.id] = (line.name, line.cluster)
+    return found
+
+
+def run_diarization(
+    setup: setups.Setup,
+    manifest: SetupManifest,
+    roots: paths.Roots,
+    case: BenchCase,
+) -> RunResult:
+    """Run `diarize run` and `interactions --once` for one interaction case.
+
+    One sandbox per case: the case's own references and voice samples are
+    left out, so nothing matches its own recording (ADR-0028).
+    """
+    directory = bench_cases.case_dir(roots, case.id)
+    lines = case_lines(roots, case)
+    seconds = sum(
+        (clock.parse_iso(line["end"]) - clock.parse_iso(line["start"])).total_seconds()
+        for line in lines
+    )
+    if not lines:
+        return RunResult(case=case, outcome="failed", error="no lines.json")
+    channel = diarized_channel(directory)
+    base = Path(tempfile.mkdtemp(prefix="odsod-bench-"))
+    try:
+        for name in ("state", "run", "config"):
+            (base / name).mkdir(parents=True, exist_ok=True)
+        _write_diarization_config(base, roots, setup, case)
+        start = audio.hour_start(clock.utc_now()) - timedelta(days=1)
+        end = _write_diarization_audio(base, directory, case, channel, start, lines)
+        ident = interaction_id(start)
+        interactions = setups.interaction_settings(setup, roots)
+        argv = [
+            "diarize",
+            "run",
+            "--host",
+            case.host,
+            "--id",
+            ident,
+            "--channel",
+            channel,
+            "--start",
+            clock.iso(start),
+            "--end",
+            clock.iso(end),
+            "--owner",
+            str(interactions.get("owner_name") or "Owner"),
+        ]
+        for alias in interactions.get("owner_aliases") or []:
+            argv += ["--owner-alias", str(alias)]
+        error = call(argv, base, timeout_s=DIARIZE_TIMEOUT_S, label="diarize")
+        if error is None:
+            error = call(
+                ["run", "interactions", "--once"],
+                base,
+                timeout_s=timeout_s_for_one(seconds),
+                label="interactions",
+            )
+        record = _newest_record(base, ident, channel)
+        produced = _written_lines(base)
+        if record is None or record.get("outcome") != "ok" or not produced:
+            reason = error
+            if reason is None:
+                reason = "no diarization record" if record is None else "no document"
+            return RunResult(case=case, outcome="failed", error=reason, seconds=seconds)
+        result_lines = []
+        for line in lines:
+            found = produced.get(line["id"])
+            if found is None:
+                continue
+            result_lines.append(
+                ResultLine(
+                    id=line["id"],
+                    seconds=round(
+                        (
+                            clock.parse_iso(line["end"])
+                            - clock.parse_iso(line["start"])
+                        ).total_seconds(),
+                        3,
+                    ),
+                    name=found[0],
+                    cluster=found[1],
+                )
+            )
+        return RunResult(
+            case=case,
+            outcome="ok",
+            output="\n".join(f"{line.name}: {line.id}" for line in result_lines),
+            lines=result_lines,
+            diarize_ms=record.get("ms"),
+            seconds=round(seconds, 3),
+        )
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+def timeout_s_for_one(seconds: float) -> float:
+    """The `interactions --once` timeout for one case of ``seconds`` audio."""
+    return max(COMMAND_TIMEOUT_S, seconds * 10)

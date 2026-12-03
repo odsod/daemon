@@ -11,6 +11,7 @@ from odsod_daemon.components.bench.setups import Setup
 from odsod_daemon.lib import paths
 
 SANDBOX_KINDS = {"ambient", "dictation"}
+DIARIZATION_KINDS = {"interaction"}
 
 
 class Adapter(Protocol):
@@ -49,3 +50,27 @@ class SandboxAdapter:
         return sandbox.run(
             self.setup, self.manifest, self.roots, cases, isolated=isolated
         )
+
+
+class DiarizationAdapter:
+    """The `diarization` setup kind: one sandbox per interaction case."""
+
+    def __init__(
+        self,
+        setup: Setup,
+        manifest: SetupManifest,
+        roots: paths.Roots,
+    ) -> None:
+        self.setup = setup
+        self.manifest = manifest
+        self.roots = roots
+
+    def accepts(self, kind: str) -> bool:
+        return kind in DIARIZATION_KINDS and kind in self.setup.cases
+
+    def run(
+        self, cases: list[BenchCase], *, isolated: bool = False
+    ) -> Iterable[sandbox.RunResult]:
+        # Leave-one-out is per case, so isolation is not a choice here.
+        for case in cases:
+            yield sandbox.run_diarization(self.setup, self.manifest, self.roots, case)
