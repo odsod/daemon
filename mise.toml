@@ -40,7 +40,7 @@ uv run ruff format .
 
 [tasks.deploy]
 description = "Install the working copy as the live dev system"
-run = "uv tool install --force '.[bench]' && odsodctl install"
+run = "uv tool install --force '.[bench,diarize]' && odsodctl install"
 
 [tasks."deploy:system"]
 description = "Install the keys service as root"
