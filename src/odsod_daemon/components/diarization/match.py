@@ -1,8 +1,11 @@
-"""Pure voice matching: vectors, cross-chunk linking, labels and line overlap.
+"""Pure voice matching: vectors, cross-chunk linking and labels.
 
 Nothing here imports sherpa-onnx or reads a file. The engine hands in the
-cluster embeddings, the pipeline hands in the lines, and these functions
-decide (ADR-0028, "Algorithm").
+cluster embeddings and these functions decide which clusters are one voice
+and what each one is called (ADR-0028, "Algorithm").
+
+Line assignment lives in ``interactions/speakers.py``: that subsystem reads
+the record and needs it, and no other reader does (ADR-0016 step 6).
 """
 
 from __future__ import annotations
@@ -12,13 +15,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
-
-from odsod_daemon.components.diarization.contract import Segment
-
-# A line is padded before it meets a turn, because a turn starts late more
-# often than early; a turn up to 1 s away still names the line (ADR-0016).
-PAD_S = 0.2
-NEAREST_S = 1.0
 
 
 def l2norm(vector: np.ndarray) -> np.ndarray:
@@ -175,56 +171,3 @@ def display_labels(names: Sequence[str | None]) -> list[str]:
             number += 1
             labels.append(f"Speaker {number}")
     return labels
-
-
-def assign(
-    lines: Sequence[tuple[float, float]],
-    segments: Sequence[Segment],
-    *,
-    pad_s: float = PAD_S,
-    nearest_s: float = NEAREST_S,
-) -> list[str | None]:
-    """Give each line the cluster it overlaps most, else the nearest one.
-
-    Lines and segments are in seconds from the interaction start. A line is
-    padded by ``pad_s``. A line with no overlap takes the cluster of a segment
-    up to ``nearest_s`` away; further than that it stays unnamed, because a
-    line of pure silence belongs to nobody.
-    """
-    ordered = sorted(segments, key=lambda seg: (seg.start_s, seg.end_s))
-    if not ordered:
-        return [None] * len(lines)
-    starts = np.array([seg.start_s for seg in ordered], dtype=np.float64)
-    # The engine may nest a segment inside another, so the raw ends are not
-    # sorted. Overlap uses them as they are; the searches use their running
-    # maximum, which is sorted, and remember which segment holds it.
-    ends = np.array([seg.end_s for seg in ordered], dtype=np.float64)
-    ends_max = np.maximum.accumulate(ends)
-    holders = np.maximum.accumulate(np.where(ends == ends_max, np.arange(ends.size), 0))
-    clusters = [seg.cluster for seg in ordered]
-    result: list[str | None] = []
-    for start, end in lines:
-        low, high = start - pad_s, end + pad_s
-        # Both sides are strict, so a padded edge that only touches a segment
-        # leaves it to the nearest fallback instead of a zero-length overlap.
-        first = int(np.searchsorted(ends_max, low, side="right"))
-        last = int(np.searchsorted(starts, high, side="left"))
-        totals: dict[str, float] = {}
-        for index in range(first, last):
-            overlap = min(float(ends[index]), high) - max(float(starts[index]), low)
-            if overlap > 0:
-                cluster = clusters[index]
-                totals[cluster] = totals.get(cluster, 0.0) + overlap
-        if totals:
-            result.append(max(totals, key=lambda cluster: totals[cluster]))
-            continue
-        # The pad is a matching aid, not reach: the gap comes from the line.
-        gap_left = start - float(ends_max[first - 1]) if first > 0 else math.inf
-        gap_right = float(starts[last]) - end if last < len(clusters) else math.inf
-        if gap_left <= nearest_s and gap_left <= gap_right:
-            result.append(clusters[int(holders[first - 1])])
-        elif gap_right <= nearest_s:
-            result.append(clusters[last])
-        else:
-            result.append(None)
-    return result

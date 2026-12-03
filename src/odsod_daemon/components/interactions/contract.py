@@ -52,6 +52,17 @@ class FinishedInteraction(BaseModel):
     id: str
 
 
+class ClusterMatch(BaseModel):
+    """One diarization cluster in the document: what the agent may reference."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    label: str
+    name: str | None = None
+    score: float | None = None
+    source: str | None = None
+
+
 class CalendarMatch(BaseModel):
     """The matched calendar event in the document front matter."""
 
@@ -77,6 +88,8 @@ class InteractionDocument(BaseModel):
     participants: list[str] = []
     # The matched calendar event (ADR-0025), or null.
     calendar: CalendarMatch | None = None
+    # One entry per diarization cluster (ADR-0028), or absent.
+    diarization: dict[str, ClusterMatch] | None = None
     # The meeting title when it says something, else the calendar title; null
     # when neither. The brain vault agent writes its own title and summary.
     title: str | None = None

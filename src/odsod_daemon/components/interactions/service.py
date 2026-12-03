@@ -8,10 +8,11 @@ from datetime import timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from odsod_daemon.components.interactions import batch
+from odsod_daemon.components.interactions import batch, diarize
 from odsod_daemon.components.interactions.boundaries import Boundary, Record, at, detect
 from odsod_daemon.components.interactions.config import InteractionsConfig
 from odsod_daemon.components.interactions.contract import Interaction, MeetingRef
+from odsod_daemon.components.interactions.speakers import Voices
 from odsod_daemon.lib import audio, clock, config, healthfile, paths, streams
 
 SOURCES = (
@@ -34,6 +35,9 @@ CALENDAR = "events/calendar"
 # coverage records mark the view dirty several times a second. Interactions are
 # batch work, so a boundary found up to 30 s late costs nothing.
 DETECT_EVERY_S = 30.0
+# One diarization child process at a time, across every host root of this
+# base (ADR-0028). Every worker of the service shares this one.
+DIARIZE_LOCK = asyncio.Semaphore(1)
 BOUNDARY_KINDS = {
     "utterance",
     "covered",
@@ -166,6 +170,12 @@ class Worker:
         self.detected_at = float("-inf")
         self.waiting_written = False
         self.waiting_message: str | None = None
+        self.health = healthfile.HealthFile(
+            roots.run / "health/pipeline.json", "pipeline"
+        )
+        self.diarize = diarize.load(roots)
+        self.diarize_task: asyncio.Task | None = None
+        self.diarize_tried: set[str] = set()
 
     def pending(self) -> list[Boundary]:
         data = self.view.data
@@ -229,14 +239,61 @@ class Worker:
             return
         self.waiting_written = True
         self.waiting_message = message
-        health = healthfile.HealthFile(
-            self.roots.run / "health/pipeline.json", "pipeline"
-        )
         if message is None:
-            health.clear("interactions-waiting")
+            self.health.clear("interactions-waiting")
         else:
-            health.set("interactions-waiting", message)
-        health.rewrite()
+            self.health.set("interactions-waiting", message)
+        self.health.rewrite()
+
+    def take_diarize_task(self) -> asyncio.Task | None:
+        """The child process this pass started, once, for the loop to await."""
+        task, self.diarize_task = self.diarize_task, None
+        return task
+
+    async def _run_diarize(self, boundary: Boundary) -> None:
+        try:
+            await diarize.ensure(
+                boundary,
+                self.roots,
+                self.host,
+                self.diarize,
+                self.config,
+                semaphore=DIARIZE_LOCK,
+                health=self.health,
+            )
+        finally:
+            self.diarize_tried.add(boundary.id)
+
+    def voices(
+        self, boundary: Boundary, events: list[Record]
+    ) -> tuple[bool, Voices | None]:
+        """(ready, voices). Not ready while the child process of step 5 runs.
+
+        Returns no voices when diarization is off, when a crash already left a
+        document, or when the interaction writes no document at all.
+        """
+        if not self.diarize.enabled:
+            return True, None
+        if batch.document_of(boundary, self.roots, self.host, self.zone) is not None:
+            return True, None
+        if batch.would_skip(
+            boundary, self.view.data["text"], events, self.config, self.roots
+        ):
+            return True, None
+        record = diarize.existing(
+            self.roots.state,
+            boundary.id,
+            diarize.channel(self.roots),
+            since=boundary.start.date(),
+            until=clock.utc_now().date(),
+        )
+        if record is None and boundary.id not in self.diarize_tried:
+            if self.diarize_task is None:
+                self.diarize_task = asyncio.create_task(self._run_diarize(boundary))
+            return False, None
+        if record is not None and record.outcome == "failed":
+            diarize.failed(boundary, "the record says failed", self.health)
+        return True, Voices.of(record)
 
     def step(self) -> bool:
         todo = self.pending()
@@ -251,17 +308,23 @@ class Worker:
             return False
         boundary = todo[0]
         done = self.view.finished
+        events = data["events/signals"] + data["events/user"]
+        ready, voices = self.voices(boundary, events)
+        if not ready:
+            # The loop awaits the child, then calls step again to write.
+            return True
         try:
             batch.process(
                 boundary,
                 data["text"],
-                data["events/signals"] + data["events/user"],
+                events,
                 self.config,
                 self.roots,
                 self.host,
                 self.zone,
                 calendar=data[CALENDAR],
                 done=done,
+                voices=voices,
             )
         except ValueError as error:
             # A bad document front matter or meeting record: the same inputs
@@ -300,6 +363,10 @@ async def run(settings: InteractionsConfig, *, once: bool = False) -> None:
         while True:
             if not once:
                 worker.view.refresh()
+            task = worker.take_diarize_task()
+            if task is not None:
+                await task
+                continue
             if worker.step():
                 # Yield, so a backlog does not starve the other components.
                 await asyncio.sleep(0)

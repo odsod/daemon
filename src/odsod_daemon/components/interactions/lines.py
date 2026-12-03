@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from odsod_daemon.components.interactions.boundaries import Boundary, Record, at
 from odsod_daemon.components.interactions.config import InteractionsConfig
-from odsod_daemon.components.interactions.speakers import speaker
+from odsod_daemon.components.interactions.speakers import Voices, name
 from odsod_daemon.lib import clock, textmatch
 
 
@@ -14,7 +14,11 @@ def collect(
     events: list[Record],
     config: InteractionsConfig,
     mic_name: str | None = None,
+    *,
+    recorder: bool = False,
+    voices: Voices | None = None,
 ) -> list[Record]:
+    """The lines of one interaction: speech with names, then notes."""
     speech = [
         dict(t)
         for t in text
@@ -23,7 +27,7 @@ def collect(
         and t.get("channel") in {"mic", "sys"}
         and t.get("text")
     ]
-    result = []
+    kept = []
     pad = timedelta(seconds=config.echo_tolerance_s)
     for line in speech:
         nearby = " ".join(
@@ -38,9 +42,18 @@ def collect(
             and textmatch.overlap(line["text"], nearby) >= config.echo_threshold
         ):
             continue
-        line["name"] = speaker(line, boundary.meeting, events, config, mic_name)
         line["at"] = line["start"]
-        result.append(line)
+        kept.append(line)
+    result = name(
+        kept,
+        boundary.start,
+        boundary.meeting,
+        events,
+        config,
+        mic_name,
+        recorder=recorder,
+        voices=voices,
+    )
     result.extend(
         dict(e, name="Note", channel="note", at=e["ts"])
         for e in events

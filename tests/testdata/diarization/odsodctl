@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""A fake `odsodctl diarize run` for tests/test_diarization.py.
+
+No model and no `diarize` extra: the script reads a scripted plan from
+``$ODSOD_DAEMON_ROOT/state/diarization-plan/<interaction>.json`` and runs the
+real diarization pipeline with it. Interactions then meets the real record,
+the real naming rules and the real child process. A missing plan makes the
+child exit non-zero, which is the failure path.
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from odsod_daemon.cli import app
+from odsod_daemon.components.diarization import engine, pipeline
+
+
+def option(args, name):
+    return args[args.index(name) + 1] if name in args else None
+
+
+class Scripted:
+    """The engine seam: one plan of turns, then vectors in call order."""
+
+    def __init__(self, plan):
+        self.turns_by_call = [[tuple(turn) for turn in rows] for rows in plan["turns"]]
+        self.vectors = [np.asarray(row, dtype=np.float32) for row in plan["vectors"]]
+
+    def turns(self, samples):
+        rows = self.turns_by_call.pop(0) if self.turns_by_call else []
+        return [
+            engine.Turn(start_s=start, end_s=end, cluster=cluster)
+            for start, end, cluster in rows
+        ]
+
+    def embed(self, samples):
+        if self.vectors:
+            return self.vectors.pop(0)
+        return np.ones(2, dtype=np.float32)
+
+
+args = sys.argv[1:]
+if args[:2] != ["diarize", "run"]:
+    sys.exit(f"fake odsodctl: only `diarize run` is supported, not {args}")
+
+root = Path(os.environ["ODSOD_DAEMON_ROOT"])
+plan_file = root / "state/diarization-plan" / f"{option(args, '--id')}.json"
+if not plan_file.is_file():
+    sys.exit(f"fake odsodctl: no plan for {option(args, '--id')}")
+
+plan = json.loads(plan_file.read_text())
+pipeline.build_engine = lambda settings: Scripted(plan)
+sys.argv = ["odsodctl", *args]
+app()
