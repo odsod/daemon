@@ -42,6 +42,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.3.0",
     "ruff>=0.17.6",
+    "sherpa-onnx>=2.0.3",
     "types-pyyaml>=6.0.12.20261122",
 ]
 
