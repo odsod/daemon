@@ -203,6 +203,15 @@ components/diarization/
         cluster: c1
   ```
 
+- Enrollment is the owner's choice (owner decision, 2026-12-04). Only the
+  people the owner lists in `people.yaml` get voiceprints: the daily
+  collaborators. The vault ingest adds `voices` references only to existing
+  entries and never adds a person for a voice. Everyone else is named by `cluster_vote` in meetings and
+  stays `Speaker N` outside them.
+- With few prints, an unknown voice always lands near one of them (a
+  stranger scored 0.77 against a colleague; genuine prints 0.85 to 0.94).
+  So `voiceprint_threshold` stays strict at 0.8: a miss costs a
+  `Speaker N` or falls back to the browser vote, never a wrong name.
 - `diarize run` reads centroids from every host root on the base
   (`paths.local_roots()`), keyed by `(host, interaction, cluster)`. A
   voice fixed from a laptop meeting then matches on a recorder talk.
