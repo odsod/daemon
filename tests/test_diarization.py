@@ -241,7 +241,9 @@ def test_a_desktop_sys_line_follows_the_precedence(tmp_path, monkeypatch):
         prints,
         ident(start),
         [[0.0, 10.0, 0], [10.0, 20.0, 0], [20.0, 30.0, 0], [30.0, 40.0, 0]],
-        [[0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]],
+        # The harvest of browser samples takes vectors too; keep the cluster
+        # on the print, not on the fallback [1, 1] (cosine 0.71 < gate 0.8).
+        [[0.0, 1.0]] * 8,
     )
     document = run_pass(prints, monkeypatch)
     # The print names the voice, so the browser's name does not.

@@ -3,8 +3,9 @@
 The model keys name the pins of ``models.py``. The defaults come from the
 model spike (``docs/investigation/2026-12-03-diarization-models.md``): CAM++
 separates the labelled clip best and costs the least RAM and time, the
-segmentation uses 0.3 s and 0.5 s, and the cluster threshold is 0.8 with a
-centroid merge at 0.5, from the calibration bench.
+segmentation uses 0.3 s and 0.5 s. The calibration bench
+(``docs/investigation/2026-12-04-diarization-calibration.md``) set the cluster
+threshold 0.8 with a centroid merge at 0.6, and voiceprints at 0.8.
 
 A knob of `None` waits for the owner bench (ADR-0028); the rest carry a
 starting value the bench tunes. Retries default to 2, because a crash keeps
@@ -31,14 +32,13 @@ class DiarizationConfig(BaseModel):
     # sherpa over-splits at 0.8, and the merge pass glues its near copies back
     # (ADR-0028); `None` turns the pass off.
     cluster_threshold: float = Field(default=0.8, gt=0)
-    cluster_merge_threshold: float | None = Field(default=0.5, ge=0, le=1)
+    cluster_merge_threshold: float | None = Field(default=0.6, ge=0, le=1)
     # A 3 h talk as float32 needs about 700 MB; 1800 s bounds RAM.
     max_chunk_s: float = Field(default=1800, gt=0)
-    # The spike did not measure these three. They are the plan's bench grid
-    # starts (ADR-0028 step 9: voiceprints 0.55 to 0.65) and the owner bench
-    # writes the winners into ADR-0028.
+    # Genuine prints score 0.85 to 0.94 and a like voice up to 0.77, so a
+    # name needs 0.8; the margin barely matters at that gate (bench).
     chunk_link_threshold: float = Field(default=0.7, ge=0, le=1)
-    voiceprint_threshold: float = Field(default=0.6, ge=0, le=1)
+    voiceprint_threshold: float = Field(default=0.8, ge=0, le=1)
     voiceprint_margin: float = Field(default=0.05, ge=0, le=1)
     # Shorter clusters keep too little speech to embed well.
     min_sample_s: float = Field(default=1.5, gt=0)

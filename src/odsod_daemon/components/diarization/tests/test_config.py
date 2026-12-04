@@ -16,10 +16,10 @@ from odsod_daemon.components.diarization.config import DiarizationConfig
         ("min_duration_on_s", 0.3),
         ("min_duration_off_s", 0.5),
         ("cluster_threshold", 0.8),
-        ("cluster_merge_threshold", 0.5),
+        ("cluster_merge_threshold", 0.6),
         ("max_chunk_s", 1800),
         ("chunk_link_threshold", 0.7),
-        ("voiceprint_threshold", 0.6),
+        ("voiceprint_threshold", 0.8),
         ("voiceprint_margin", 0.05),
         ("min_sample_s", 1.5),
         ("use_signal_samples", False),
@@ -45,10 +45,10 @@ def test_the_merge_pass_can_be_turned_off():
         DiarizationConfig(cluster_merge_threshold=1.5)
 
 
-def test_the_seeded_gates_are_the_bench_grid_starts():
-    """ADR-0028 step 9 sweeps the voiceprints 0.55 to 0.65."""
+def test_the_voiceprint_gate_sits_between_like_voices_and_genuine_prints():
+    """The calibration bench: a like voice up to 0.77, genuine from 0.85."""
     config = DiarizationConfig()
-    assert 0.55 <= config.voiceprint_threshold <= 0.65
+    assert 0.77 < config.voiceprint_threshold < 0.85
     assert config.voiceprint_margin < config.voiceprint_threshold
     assert 0 <= config.chunk_link_threshold <= 1
 

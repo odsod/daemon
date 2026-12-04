@@ -39,8 +39,8 @@ Accepted. Supersedes the "diarization deferred" notes in
   - Harvest owner prints from dictation (`dic`). Store signal samples from
     the start, but keep them off for matching until bench confirms they are
     clean.
-  - Keep `interactions.speaker_precedence` at `signals_first` until bench
-    picks the winner.
+  - `interactions.speaker_precedence` is `cluster_vote`, picked by the
+    calibration bench.
   - Choose the embedding model and tuned thresholds from the spike
     investigation (`docs/investigation/`) and bench.
 
@@ -57,10 +57,10 @@ Accepted. Supersedes the "diarization deferred" notes in
 
 ### Components
 
-| Component     | Service or command                                       | Job                                                              |
-| ------------- | -------------------------------------------------------- | ---------------------------------------------------------------- |
-| `diarization` | `odsodctl diarize setup`, `odsodctl diarize run`         | Download pinned models; harvest voice samples; diarize and match |
-| `diarization` | `odsodctl voices list`, `odsodctl voices forget <name>`  | Inspect and delete stored voiceprint samples                     |
+| Component     | Service or command                                      | Job                                                              |
+| ------------- | ------------------------------------------------------- | ---------------------------------------------------------------- |
+| `diarization` | `odsodctl diarize setup`, `odsodctl diarize run`        | Download pinned models; harvest voice samples; diarize and match |
+| `diarization` | `odsodctl voices list`, `odsodctl voices forget <name>` | Inspect and delete stored voiceprint samples                     |
 
 - No new systemd service and no trigger stream.
 - Interactions starts `odsodctl diarize run --host <h> --id <id> --channel
@@ -72,22 +72,22 @@ Accepted. Supersedes the "diarization deferred" notes in
 
 ### Writes
 
-| Path                                             | Kind   | Records and fields                                                         |
-| ------------------------------------------------ | ------ | -------------------------------------------------------------------------- |
-| `state/hosts/<h>/diarization/<day>.jsonl`        | Stream | `diarization` records for host `<h>` (or `state/diarization/` on one root) |
-| `state/voices/<day>.jsonl`                       | Stream | `sample` records, in the base's own state root (not per host root)         |
-| `state/models/diarization/`                      | Files  | Pinned ONNX models, written by `odsodctl diarize setup`                    |
+| Path                                      | Kind   | Records and fields                                                         |
+| ----------------------------------------- | ------ | -------------------------------------------------------------------------- |
+| `state/hosts/<h>/diarization/<day>.jsonl` | Stream | `diarization` records for host `<h>` (or `state/diarization/` on one root) |
+| `state/voices/<day>.jsonl`                | Stream | `sample` records, in the base's own state root (not per host root)         |
+| `state/models/diarization/`               | Files  | Pinned ONNX models, written by `odsodctl diarize setup`                    |
 
 #### `diarization/` record
 
-| Field                     | Seam | Meaning                                                        |
-| ------------------------- | ---- | -------------------------------------------------------------- |
-| `kind`, `ts`, `input`     | yes  | `diarization`; interaction ID                                  |
-| `outcome`                 | yes  | `ok`, `empty` (silence), `expired` (audio gone), `failed`      |
-| `channel`, `start`, `end` | yes  | Diarized channel (`mic` or `sys`) and interaction range        |
-| `segments`                | yes  | `{start_s, end_s, cluster}` offsets from `start`               |
+| Field                     | Seam | Meaning                                                         |
+| ------------------------- | ---- | --------------------------------------------------------------- |
+| `kind`, `ts`, `input`     | yes  | `diarization`; interaction ID                                   |
+| `outcome`                 | yes  | `ok`, `empty` (silence), `expired` (audio gone), `failed`       |
+| `channel`, `start`, `end` | yes  | Diarized channel (`mic` or `sys`) and interaction range         |
+| `segments`                | yes  | `{start_s, end_s, cluster}` offsets from `start`                |
 | `clusters`                | yes  | `c0 -> {label, name, score, source, duration_s, embedding_b64}` |
-| `setup`, `ms`, `error`    | yes  | Model and settings fingerprint, time in ms, one-line error     |
+| `setup`, `ms`, `error`    | yes  | Model and settings fingerprint, time in ms, one-line error      |
 
 - Each cluster stores its centroid as L2-normalized float32 in
   `embedding_b64` (about 1.4 KB each).
@@ -105,23 +105,23 @@ Accepted. Supersedes the "diarization deferred" notes in
 
 ### Reads
 
-| Path                              | Seam fields relied on                                                | Used for                                     |
-| --------------------------------- | -------------------------------------------------------------------- | -------------------------------------------- |
-| Audio buffer (`lib/audio.cut`)    | 16 kHz mono s16le PCM by channel and time                            | Diarization audio and voice sample harvest   |
-| `config/people.yaml`              | `name`, `entity`, `aliases`, `voices` (`host`, `interaction`, `cluster`) | Named people and vault centroid references   |
-| `diarization/` (all host roots)   | `input`, `outcome`, `clusters`, `setup` via `paths.local_roots()`    | Centroids referenced by `people.yaml`        |
-| `voices/` (base state root)       | `name`, `source`, `setup`, `embedding_b64`                           | Owner and signal samples                     |
-| `utterances/dictation/` or `text/` | `dic` records (`start`, `end`, `outcome`) across host roots         | Owner sample harvest (cut from `mic`)        |
-| `events/signals/` and `text/`     | `sys` lines and `speaking` intervals across host roots               | Single-speaker non-owner signal harvest      |
-| `config/config.json`              | Section `diarization` and `common`                                   | Models, thresholds, harvest and retry limits |
+| Path                               | Seam fields relied on                                                    | Used for                                     |
+| ---------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------- |
+| Audio buffer (`lib/audio.cut`)     | 16 kHz mono s16le PCM by channel and time                                | Diarization audio and voice sample harvest   |
+| `config/people.yaml`               | `name`, `entity`, `aliases`, `voices` (`host`, `interaction`, `cluster`) | Named people and vault centroid references   |
+| `diarization/` (all host roots)    | `input`, `outcome`, `clusters`, `setup` via `paths.local_roots()`        | Centroids referenced by `people.yaml`        |
+| `voices/` (base state root)        | `name`, `source`, `setup`, `embedding_b64`                               | Owner and signal samples                     |
+| `utterances/dictation/` or `text/` | `dic` records (`start`, `end`, `outcome`) across host roots              | Owner sample harvest (cut from `mic`)        |
+| `events/signals/` and `text/`      | `sys` lines and `speaking` intervals across host roots                   | Single-speaker non-owner signal harvest      |
+| `config/config.json`               | Section `diarization` and `common`                                       | Models, thresholds, harvest and retry limits |
 
 ### Outside dependencies
 
-| System or library             | Used for                                                            |
-| ----------------------------- | ------------------------------------------------------------------- |
-| `sherpa-onnx` (extra `diarize`) | Offline speaker segmentation and ONNX speaker embedding on CPU     |
-| `numpy`                       | L2 normalization, cosine similarity, centroid averages              |
-| `lib/download`                | Pinned model downloads with SHA-256 and size checks                 |
+| System or library               | Used for                                                       |
+| ------------------------------- | -------------------------------------------------------------- |
+| `sherpa-onnx` (extra `diarize`) | Offline speaker segmentation and ONNX speaker embedding on CPU |
+| `numpy`                         | L2 normalization, cosine similarity, centroid averages         |
+| `lib/download`                  | Pinned model downloads with SHA-256 and size checks            |
 
 - `sherpa-onnx` sits in the optional extra `diarize` in `pyproject.toml`.
   The `machine` repo's `daemon:setup` installs the extra on the base.
@@ -177,7 +177,7 @@ components/diarization/
 6. **Link.** Link clusters across chunks when cosine similarity is at
    least `chunk_link_threshold`.
 7. **Merge.** Merge the most alike pair of centroids while their cosine is
-   at least `cluster_merge_threshold` (0.5); the merged centroid is the
+   at least `cluster_merge_threshold` (0.6); the merged centroid is the
    duration-weighted mean and the ids are numbered again by first speech.
 8. **Number.** Number clusters by first speech: `c0`, `c1`, and so on.
 9. **Match.** Compute each person's print as the L2-normalized mean of
@@ -237,7 +237,7 @@ components/diarization/
   - Desktop `sys` follows `interactions.speaker_precedence`:
     `signals_first`, `voiceprint_first` or `cluster_vote` (a cluster takes
     a browser name when that name covers at least 60% of the cluster's
-    browser-covered time). Default is `signals_first` until bench decides.
+    browser-covered time). Default is `cluster_vote` (calibration bench).
 - Bench ([ADR-0019](0019-bench.md)) adds a `diarization` setup kind that
   runs `odsodctl diarize run` and `odsodctl run interactions --once` in the
   sandbox:
@@ -281,11 +281,11 @@ Section `diarization` (embedding model choice and tuned defaults are set by
     "min_duration_on_s": null,
     "min_duration_off_s": null,
     "cluster_threshold": 0.8,
-    "cluster_merge_threshold": 0.5,
+    "cluster_merge_threshold": 0.6,
     "max_chunk_s": 1800,
     "chunk_link_threshold": null,
-    "voiceprint_threshold": null,
-    "voiceprint_margin": null,
+    "voiceprint_threshold": 0.8,
+    "voiceprint_margin": 0.05,
     "min_sample_s": 1.5,
     "max_samples_per_speaker": null,
     "harvest_max_s": null,
@@ -299,8 +299,9 @@ Section `diarization` (embedding model choice and tuned defaults are set by
 - `enabled` defaults to `false`. With `enabled: false`, interactions skips
   the child process and produces byte-identical documents.
 - `interactions.speaker_precedence` lives in the `interactions` section
-  ([ADR-0016](0016-interactions.md)) and defaults to `"signals_first"`
-  until bench decides.
+  ([ADR-0016](0016-interactions.md)) and defaults to `"cluster_vote"`.
+- The calibration bench chose these values on 12 meetings with browser
+  names: [investigation](../investigation/2026-12-04-diarization-calibration.md).
 
 ### Tests
 
