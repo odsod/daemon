@@ -133,6 +133,14 @@
 
 - 2026-12-03: plan written; step 1 docs (ADR-0028, ADR edits, PRDs, plan,
   roadmap) drafted.
+- 2026-12-03: core, I/O shell, interactions naming and bench speaker
+  measures built and reviewed; dev deploy runs diarization live.
+- 2026-12-04: calibration on 12 frozen meetings with browser names
+  ([investigation](../investigation/2026-12-04-diarization-calibration.md)):
+  centroid merge added; defaults `cluster_threshold` 0.8, merge 0.6,
+  `voiceprint_threshold` 0.8, `cluster_vote`. sherpa kept over pyannote.
+- 2026-12-04: owner decision: voiceprints only for people the owner lists
+  in `people.yaml`; AC-22 is rechecked after two weeks of enrollment.
 
 ## Decisions to confirm
 
@@ -143,4 +151,4 @@
 - Owner prints from dictation; signal samples stored always, off for
   matching until bench confirms.
 - `diarization:` front matter and `spk:` line comment for ingest agents.
-- Default `speaker_precedence: signals_first` until bench decides.
+- Default `speaker_precedence: cluster_vote` (calibration bench, 2026-12-04).
