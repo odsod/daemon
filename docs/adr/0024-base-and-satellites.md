@@ -61,7 +61,7 @@ inbox).
   host. The runner sets it before it creates that host's tasks, so
   `paths.roots()` returns the host root and call sites do not change.
 - The host name of a document comes from its host root, not from
-  `common.host`. Document names stay `<day>-<host>.md` and
+  `common.host`. Document names stay `<day>-<host>.jsonl` and
   `<stamp>-<host>[-slug].md`, so names do not clash in one inbox.
 - Utterance IDs stay unique per host root. They need no host prefix.
 - The echo check compares mic and sys of one host, on one clock.

@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed
+Proposed. The transcript body is amended by
+[ADR-0029](0029-structured-transcripts.md).
 
 ## Date
 
