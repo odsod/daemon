@@ -276,7 +276,7 @@ def _interaction_candidates(
         for record in records:
             if record.get("outcome") != "ok":
                 continue
-            candidate = _interaction_candidate(host, source, record)
+            candidate = interaction_candidate(host, source, record)
             seconds = (candidate.end - candidate.start).total_seconds()
             if seconds > targets.max_interaction_min * 60:
                 continue
@@ -286,7 +286,7 @@ def _interaction_candidates(
     return picked
 
 
-def _interaction_candidate(host: str, source: paths.Roots, record: dict) -> Candidate:
+def interaction_candidate(host: str, source: paths.Roots, record: dict) -> Candidate:
     meeting = record.get("meeting")
     return Candidate(
         kind="interaction",
@@ -736,7 +736,7 @@ def from_sources(
             if found.get("outcome") != "ok":
                 skipped.append(Skip(item.source_id, "live-failed"))
                 continue
-            interaction = _interaction_candidate(host, host_roots, found)
+            interaction = interaction_candidate(host, host_roots, found)
             if not _interaction_available(interaction):
                 skipped.append(Skip(item.source_id, "audio-gone"))
                 continue
