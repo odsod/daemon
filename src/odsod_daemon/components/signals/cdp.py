@@ -6,6 +6,7 @@ from Chrome and points at the same host.
 
 from __future__ import annotations
 
+import html
 import json
 from dataclasses import dataclass
 
@@ -50,7 +51,7 @@ async def list_tabs(port: int, *, timeout_s: float = TAB_LIST_TIMEOUT_S) -> list
             continue
         tabs.append(
             Tab(
-                title=str(item.get("title") or ""),
+                title=html.unescape(str(item.get("title") or "")),
                 url=str(item.get("url") or ""),
                 type=str(item.get("type") or ""),
                 websocket_url=str(item.get("webSocketDebuggerUrl") or ""),

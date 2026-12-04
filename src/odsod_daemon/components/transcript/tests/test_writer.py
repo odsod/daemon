@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from odsod_daemon.components.transcript.config import TranscriptConfig
-from odsod_daemon.components.transcript.contract import parse_file
+from odsod_daemon.components.transcript.contract import EventLine, Header, parse_file
 from odsod_daemon.components.transcript.tests.conftest import append
 from odsod_daemon.components.transcript.tests.test_core import RECORDS, ZONE
 from odsod_daemon.components.transcript.writer import Writer, run
@@ -76,13 +76,62 @@ def test_restart_skips_old_finished_transcript(transcript_root, monkeypatch):
     assert path.read_bytes() == original
 
 
+def test_recover_skips_bad_lines(transcript_root):
+    """A corrupt or invalid record must not crash the pipeline at start."""
+    writer = Writer(TranscriptConfig())
+    day = NOW.astimezone(ZONE).date()
+    path = writer.path(day)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = Header(host="test-host", date=day.isoformat(), timezone=str(ZONE))
+    line = EventLine(
+        id="note:u2028",
+        start="2026-11-23T13:00:00.000+01:00",
+        text="hello\u2028world",
+        tag="nfo",
+    )
+    path.write_text(
+        header.model_dump_json()
+        + "\n"
+        + line.model_dump_json()
+        + "\n"
+        + "not json\n"
+        + "[]\n"
+        + '{ "kind": "line", "id": "bad", "tag": "zzz" }\n'
+        + line.model_dump_json()
+    )
+    restarted = Writer(TranscriptConfig())
+    assert restarted.keys[day] == {line.id}
+    assert path.read_bytes().endswith(b"\n")
+
+
+def test_partial_first_line_leaves_a_header(transcript_root):
+    writer = Writer(TranscriptConfig())
+    day = NOW.astimezone(ZONE).date()
+    path = writer.path(day)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'{"kind":"line"')
+    restarted = Writer(TranscriptConfig())
+    assert path.read_bytes() == b""
+    restarted.append(
+        EventLine(
+            id="note:1",
+            start="2026-11-23T13:00:00.000+01:00",
+            text="hello",
+            tag="nfo",
+        )
+    )
+    text = path.read_text()
+    assert parse_file(text)[0].id == "note:1"
+    assert text.startswith('{"kind":"header"')
+
+
 def test_silence_has_no_file(transcript_root):
     for n in range(3600):
         record = {**RECORDS[0], "input": str(n), "outcome": "empty"}
         append(transcript_root, "text", record)
     writer = Writer(TranscriptConfig())
     writer.flush(NOW)
-    assert not list(writer.directory.glob("*.md"))
+    assert not list(writer.directory.glob("*.jsonl"))
 
 
 def test_backlog_keeps_own_times_and_arrival_order(transcript_root):
@@ -97,7 +146,7 @@ def test_backlog_keeps_own_times_and_arrival_order(transcript_root):
     writer.flush(NOW + timedelta(seconds=2))
     output = read(writer)
     assert [r.tag for r in output] == ["dic", "sys"]
-    assert [r.time.minute for r in output] == [1, 0]
+    assert [clock.parse_iso(r.start).astimezone(ZONE).minute for r in output] == [1, 0]
 
 
 def test_echo_wait_then_coverage_and_sys_text(transcript_root):
@@ -106,7 +155,7 @@ def test_echo_wait_then_coverage_and_sys_text(transcript_root):
     writer = Writer(TranscriptConfig())
     now = clock.parse_iso(mic["ts"])
     writer.flush(now)
-    assert not list(writer.directory.glob("*.md"))
+    assert not list(writer.directory.glob("*.jsonl"))
     append(
         transcript_root,
         "coverage",
@@ -185,7 +234,7 @@ def test_cap_pending_and_no_write_after_finish(transcript_root, monkeypatch):
     output = read(writer)
     assert (
         len(output) == 1
-        and output[0].key == "untx:lost"
+        and output[0].id == "untx:lost"
         and "(finish-cap)" in output[0].text
     )
     original = writer.path(day).read_bytes()
@@ -206,12 +255,12 @@ async def test_live_missing_signals_does_not_block(transcript_root):
         path = (
             transcript_root
             / "state/documents/transcripts"
-            / f"{clock.utc_now().astimezone(ZONE).date()}-test-host.md"
+            / f"{clock.utc_now().astimezone(ZONE).date()}-test-host.jsonl"
         )
         async with clock.timeout(3):
             while not path.exists():
                 await clock.sleep(0.01)
-        assert parse_file(path.read_text())[0].key == record["input"]
+        assert parse_file(path.read_text())[0].id == record["input"]
         assert not list((transcript_root / "state/events/signals").glob("*.jsonl"))
     finally:
         service.cancel()
@@ -233,8 +282,8 @@ def test_hour_backlog_after_outage(transcript_root):
     writer.flush(NOW + timedelta(hours=2))
     output = read(writer)
     assert len(output) == 3600
-    assert output[0].time == NOW.astimezone(ZONE)
-    assert output[-1].time == (NOW + timedelta(seconds=3599)).astimezone(ZONE)
+    assert clock.parse_iso(output[0].start) == NOW
+    assert clock.parse_iso(output[-1].start) == NOW + timedelta(seconds=3599)
     Writer(TranscriptConfig()).flush(NOW + timedelta(hours=2))
     assert len(read(writer)) == 3600
 
@@ -448,4 +497,4 @@ def test_flush_reads_a_replaced_input_file_again(transcript_root):
     streams.append(replacement, later)
     replacement.replace(path)
     writer.flush(NOW)
-    assert later["input"] in {line.key for line in read(writer)}
+    assert later["input"] in {line.id for line in read(writer)}

@@ -407,7 +407,15 @@ def test_document_lines_carry_the_utterance_id_and_what_asr_heard():
             channel="sys",
             name="Bob",
             text="Yes.",
-            heard="Use Klerk -- now",
+            heard="Use\nKlerk\t--\nnow",
+        ),
+        dict(
+            base,
+            input="sys-c",
+            channel="sys",
+            name="Alice",
+            text="One\ntwo",
+            heard=" \n ",
         ),
         dict(
             base,
@@ -419,11 +427,13 @@ def test_document_lines_carry_the_utterance_id_and_what_asr_heard():
     ]
     zone = ZoneInfo("Europe/Stockholm")
     out = transcript(lines, zone, True).splitlines()
+    assert len(out) == 4
     assert out[0] == "[15:00:05] **Alice:** Use Clerk. <!-- id:sys-a -->"
     assert (
         out[1] == "[15:00:05] **Bob:** Yes. <!-- id:sys-b heard: Use Klerk - - now -->"
     )
-    assert out[2] == "[15:00:05] 📝 **Note:** check it"
+    assert out[2] == "[15:00:05] **Alice:** One two <!-- id:sys-c -->"
+    assert out[3] == "[15:00:05] 📝 **Note:** check it"
     assert "<!--" not in transcript(lines, zone)
 
 

@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from odsod_daemon.components.transcript import gaps
 from odsod_daemon.components.transcript.config import TranscriptConfig
+from odsod_daemon.components.transcript.contract import GapLine
 from odsod_daemon.lib import audio, clock
 
 
@@ -65,7 +66,7 @@ def finish(
     return "ready"
 
 
-def capped_lines(pending: list[dict], zone: ZoneInfo):
+def capped_lines(pending: list[dict], zone: ZoneInfo) -> list[GapLine]:
     """Merge adjacent pending ranges of each channel before rendering cap loss."""
     from odsod_daemon.components.transcript.lines import untranscribed
 

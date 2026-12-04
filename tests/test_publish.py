@@ -53,8 +53,12 @@ def test_finished_transcript_reaches_a_target_once(temp_root) -> None:
     # The target appears in config before any document is finished.
     publish(temp_root)
 
-    name = "2026-11-23-system-test.md"
-    text = "# Transcript 2026-11-23\n"
+    name = "2026-11-23-system-test.jsonl"
+    text = (
+        '{"kind":"header","type":"transcript","version":2,'
+        '"host":"system-test","date":"2026-11-23",'
+        '"timezone":"Europe/Stockholm"}\n'
+    )
     document = temp_root / "state/documents/transcripts" / name
     document.parent.mkdir(parents=True)
     document.write_text(text)

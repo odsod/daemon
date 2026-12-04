@@ -10,7 +10,8 @@ from odsod_daemon.components.transcript import days, echo, gaps, lines
 from odsod_daemon.components.transcript.config import TranscriptConfig, local_zone
 from odsod_daemon.components.transcript.contract import (
     FinishedTranscript,
-    Line,
+    Header,
+    LineRecord,
     parse_file,
 )
 from odsod_daemon.lib import audio, clock, config, documents, paths, streams
@@ -72,10 +73,10 @@ class Writer:
         return {stream: new[path] for stream, path in self.paths.items()}
 
     def path(self, day: date) -> Path:
-        return self.directory / f"{day.isoformat()}-{self.host}.md"
+        return self.directory / f"{day.isoformat()}-{self.host}.jsonl"
 
     def recover(self) -> None:
-        for path in self.directory.glob(f"*-{self.host}.md"):
+        for path in self.directory.glob(f"*-{self.host}.jsonl"):
             if path.name in self.closed:
                 continue
             data = path.read_bytes()
@@ -84,36 +85,42 @@ class Writer:
                 with path.open("r+b") as handle:
                     handle.truncate(len(data))
             day = date.fromisoformat(path.name[:10])
-            self.keys[day] = {line.key for line in parse_file(data.decode())}
+            self.keys[day] = {line.id for line in parse_file(data.decode())}
 
-    def append(self, line: Line) -> None:
-        day = line.time.astimezone(self.zone).date()
+    def _day(self, line: LineRecord) -> date:
+        return clock.parse_iso(line.start).astimezone(self.zone).date()
+
+    def append(self, line: LineRecord) -> None:
+        day = self._day(line)
         path = self.path(day)
         if path.name in self.closed:
-            if line.key not in self.logged:
+            if line.id not in self.logged:
                 log.info(
-                    "ignore line %s for finished transcript %s", line.key, path.name
+                    "ignore line %s for finished transcript %s", line.id, path.name
                 )
-                self.logged.add(line.key)
+                self.logged.add(line.id)
             return
         keys = self.keys.setdefault(day, set())
-        if line.key in keys:
+        if line.id in keys:
             return
-        if not path.exists():
+        if not path.exists() or path.stat().st_size == 0:
             documents.write(
                 path,
-                f"---\ntype: transcript\nhost: {self.host}\ndate: {day}\n"
-                f"timezone: {self.zone.key}\n---\n\n"
-                f"# Transcript {day}, {self.host}\n\n",
+                Header(
+                    host=self.host,
+                    date=day.isoformat(),
+                    timezone=self.zone.key,
+                ).model_dump_json()
+                + "\n",
             )
-        data = (line.render() + "\n").encode()
+        data = (line.model_dump_json() + "\n").encode()
         fd = os.open(path, os.O_WRONLY | os.O_APPEND)
         try:
             if os.write(fd, data) != len(data):
                 raise OSError("partial transcript line write")
         finally:
             os.close(fd)
-        keys.add(line.key)
+        keys.add(line.id)
 
     def flush(self, now: datetime | None = None) -> None:
         now = now or clock.utc_now()
@@ -128,7 +135,7 @@ class Writer:
             channel, end = record["channel"], clock.parse_iso(record["end"])
             coverage[channel] = max(coverage.get(channel, end), end)
         echo_index: echo.Index | None = None
-        candidates: list[tuple[datetime, Line]] = []
+        candidates: list[tuple[datetime, LineRecord]] = []
         held: set[date] = set()
         for record in new["utterances/ambient"] + new["utterances/dictation"]:
             self.days.add(clock.parse_iso(record["start"]).astimezone(self.zone).date())
@@ -143,9 +150,9 @@ class Writer:
             line = lines.from_record(record, self.zone)
             if line is None:
                 continue
-            day = line.time.date()
+            day = self._day(line)
             self.days.add(day)
-            if line.key in self.keys.get(day, set()) or line.key in self.dropped.get(
+            if line.id in self.keys.get(day, set()) or line.id in self.dropped.get(
                 day, set()
             ):
                 continue
@@ -162,7 +169,7 @@ class Writer:
                     channels=channels,
                 )
                 if decision == "drop":
-                    self.dropped.setdefault(day, set()).add(line.key)
+                    self.dropped.setdefault(day, set()).add(line.id)
                     continue
                 capped = now >= days.bounds(day, self.zone)[1] + timedelta(
                     hours=self.settings.finish_cap_h
@@ -180,12 +187,12 @@ class Writer:
             self.settings,
             self.zone,
         ):
-            relevant.add(line.time.date())
+            relevant.add(self._day(line))
             # A gap arrives when it closes, after already-arrived speech and events.
             candidates.append((now, line))
         cutoff = now.astimezone(self.zone).date() - timedelta(days=self.retention)
         for _, line in sorted(candidates, key=lambda pair: pair[0]):
-            if line.time.date() >= cutoff:
+            if self._day(line) >= cutoff:
                 self.append(line)
         for day in sorted(relevant):
             if day < cutoff or self.path(day).name in self.closed:

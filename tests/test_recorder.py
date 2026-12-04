@@ -30,7 +30,7 @@ from odsod_daemon.components.recorder.udisks import Candidate
 from odsod_daemon.components.segmentation.config import Speech
 from odsod_daemon.components.segmentation.runner import ChannelRunner
 from odsod_daemon.components.transcript.config import TranscriptConfig, local_zone
-from odsod_daemon.components.transcript.contract import parse_file
+from odsod_daemon.components.transcript.contract import GapLine, parse_file
 from odsod_daemon.components.transcript.writer import run as transcript_run
 from odsod_daemon.lib import audio, clock, inference, paths, streams
 
@@ -154,13 +154,25 @@ async def test_a_recorder_day_finishes_and_closes_its_interactions(
     with paths.host(NAME):
         await transcript_run(TranscriptConfig(), once=True)
 
-    transcript = host / "documents/transcripts" / f"{DAY}-{NAME}.md"
+    transcript = host / "documents/transcripts" / f"{DAY}-{NAME}.jsonl"
     lines = parse_file(transcript.read_text())
     microphone = [line for line in lines if line.tag == "mic"]
     gaps = [line for line in lines if line.tag == "gap"]
     assert len(microphone) == 5
-    between = [line for line in gaps if line.time == first + timedelta(seconds=5)]
-    assert len(between) == 1 and "(recorder)" in between[0].text
+    between = [
+        line
+        for line in gaps
+        if clock.parse_iso(line.start) == first + timedelta(seconds=5)
+    ]
+    assert len(between) == 1
+    gap = between[0]
+    assert isinstance(gap, GapLine)
+    assert (gap.gap, gap.cause, gap.channels) == (
+        "not-recording",
+        "recorder",
+        ["mic"],
+    )
+    assert "(recorder)" in gap.text
     finished = streams.read_day(
         streams.day_path(host / "finished/transcript", NOW.date())
     )
@@ -427,11 +439,12 @@ async def test_end_to_end_from_plug_in_to_transcript(
 
         zone = local_zone()
         day = start.astimezone(zone).date()
-        transcript = host / "documents/transcripts" / f"{day}-{NAME}.md"
+        transcript = host / "documents/transcripts" / f"{day}-{NAME}.jsonl"
         lines = parse_file(transcript.read_text())
         microphone = [line for line in lines if line.tag == "mic"]
         assert microphone
-        assert abs(microphone[0].time - start.astimezone(zone)) <= timedelta(seconds=5)
+        start_time = clock.parse_iso(microphone[0].start)
+        assert abs(start_time - start.astimezone(zone)) <= timedelta(seconds=5)
     finally:
         whisper.close()
         llama.close()

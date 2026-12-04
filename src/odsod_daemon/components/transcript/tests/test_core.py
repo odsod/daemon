@@ -7,7 +7,14 @@ import pytest
 
 from odsod_daemon.components.transcript import days, echo, gaps, lines
 from odsod_daemon.components.transcript.config import TranscriptConfig
-from odsod_daemon.components.transcript.contract import parse_file, parse_line
+from odsod_daemon.components.transcript.contract import (
+    EventLine,
+    GapLine,
+    Header,
+    MeetingLine,
+    parse_file,
+    parse_header,
+)
 from odsod_daemon.lib import clock
 
 ZONE = ZoneInfo("Europe/Stockholm")
@@ -15,31 +22,67 @@ CONFIG = TranscriptConfig()
 RECORDS = json.loads((Path(__file__).parent / "testdata/records.json").read_text())
 
 
+FIELDS = {
+    "mic": {"kind", "id", "tag", "start", "end", "text", "lang"},
+    "sys": {"kind", "id", "tag", "start", "end", "text", "lang"},
+    "dic": {"kind", "id", "tag", "start", "end", "text", "lang"},
+    "nfo": {"kind", "id", "tag", "start", "end", "text"},
+    "pin": {"kind", "id", "tag", "start", "end", "text"},
+    "mtg": {
+        "kind",
+        "id",
+        "tag",
+        "start",
+        "end",
+        "text",
+        "event",
+        "platform",
+        "code",
+        "title",
+    },
+    "gap": {
+        "kind",
+        "id",
+        "tag",
+        "start",
+        "end",
+        "text",
+        "gap",
+        "cause",
+        "channels",
+    },
+}
+
+
 @pytest.mark.parametrize(
-    "index,tag,hour",
+    "index,tag",
     [
-        (0, "sys", 13),
-        (1, "mic", 13),
-        (2, "dic", 13),
-        (3, "nfo", 13),
-        (4, "pin", 13),
-        (5, "mtg", 13),
-        (6, "mtg", 13),
+        (0, "sys"),
+        (1, "mic"),
+        (2, "dic"),
+        (3, "nfo"),
+        (4, "pin"),
+        (5, "mtg"),
+        (6, "mtg"),
     ],
 )
-def test_lines(index, tag, hour):
+def test_lines(index, tag):
     line = lines.from_record(RECORDS[index], ZONE)
     assert line is not None
-    assert line.tag == tag and line.time.hour == hour
-    rendered = line.render()
-    assert rendered.count("<!--") == 1 and "\n" not in rendered
-    parsed = parse_line(rendered, line.time.date(), ZONE)
-    assert parsed is not None and parsed.key == line.key
-    assert parsed.time == line.time
+    assert line.tag == tag
+    assert datetime.fromisoformat(line.start).hour == 13
+    assert set(line.model_dump()) == FIELDS[tag]
+    assert parse_file(line.model_dump_json() + "\n") == [line]
+    # JSON escaping keeps one record one physical line.
+    assert "\n" not in line.model_dump_json()
     if index == 5:
+        assert isinstance(line, MeetingLine)
         assert line.text == "started: Daily (meet abc-defg-hij)"
+        assert (line.event, line.title, line.end) == ("start", "Daily", None)
     if index == 6:
+        assert isinstance(line, MeetingLine)
         assert line.text == "ended: meet abc-defg-hij"
+        assert (line.event, line.title, line.end) == ("end", None, None)
 
 
 @pytest.mark.parametrize(
@@ -49,17 +92,57 @@ def test_outcomes(outcome, expected):
     line = lines.from_record({**RECORDS[0], "outcome": outcome}, ZONE)
     assert (line.tag if line else None) == expected
     if line:
-        assert outcome in line.text and line.key == "untx:sys-first"
+        assert isinstance(line, GapLine)
+        assert outcome in line.text and line.id == "untx:sys-first"
+        assert (line.gap, line.cause, line.channels) == (
+            "untranscribed",
+            outcome,
+            ["sys"],
+        )
 
 
 def test_parser_ignores_partial_line():
     line = lines.from_record(RECORDS[0], ZONE)
     assert line is not None
-    header = (
-        "---\ntype: transcript\nhost: test\ndate: 2026-11-23\n"
-        "timezone: Europe/Stockholm\n---\n"
+    header = Header(host="test", date="2026-11-23", timezone="Europe/Stockholm")
+    text = (
+        header.model_dump_json()
+        + "\n"
+        + line.model_dump_json()
+        + "\n"
+        + line.model_dump_json()
     )
-    assert len(parse_file(header + line.render() + "\n" + line.render())) == 1
+    assert parse_file(text) == [line]
+    assert parse_header(text) == header
+
+
+def test_parser_keeps_unicode_separators_and_skips_bad_lines():
+    """JSONL splits on `\\n` only: `\\u2028` in text must not split a record.
+    Blank, corrupt, non-object, and invalid records are skipped."""
+    header = Header(host="test", date="2026-12-04", timezone="Europe/Stockholm")
+    line = EventLine(
+        id="note:1",
+        start="2026-12-04T10:00:00.000+01:00",
+        text="hello\u2028world",
+        tag="nfo",
+    )
+    text = "\n".join(
+        [
+            header.model_dump_json(),
+            "",
+            line.model_dump_json(),
+            "not json",
+            "null",
+            "[]",
+            '{"kind":"line","id":"unknown","tag":"zzz"}',
+            '{"kind":"line","id":"short"}',
+            '{"kind":"line","id":"partial"',
+        ]
+    )
+    assert parse_file(text) == [line]
+    assert parse_header(text) == header
+    assert parse_header("not json\n") is None
+    assert parse_header('{"kind":"header","version":3}\n') is None
 
 
 @pytest.mark.parametrize(
@@ -182,6 +265,8 @@ def test_gap_causes(scenario, expected):
     off = gaps.ranges(records, end)
     output = gaps.lines(off, user, records, CONFIG, ZONE)
     assert len(output) == 1 and f"({expected})" in output[0].text
+    assert (output[0].gap, output[0].cause) == ("not-recording", expected)
+    assert output[0].channels == (["sys"] if scenario == "suspend" else ["mic", "sys"])
     assert ("not recording sys" in output[0].text) == (scenario == "suspend")
 
 
@@ -216,9 +301,17 @@ def test_midnight_gap_and_open_logout():
     )
     closed_output = gaps.lines(closed, [], capture_records, CONFIG, ZONE)
     assert len(closed_output) == 2
-    assert len({line.time.date() for line in closed_output}) == 2
-    assert closed_output[0].key == output[0].key
-    assert closed_output[1].key == "gap:2026-11-23T23:00:00.000Z"
+    assert (
+        len(
+            {
+                clock.parse_iso(line.start).astimezone(ZONE).date()
+                for line in closed_output
+            }
+        )
+        == 2
+    )
+    assert closed_output[0].id == output[0].id
+    assert closed_output[1].id == "gap:2026-11-23T23:00:00.000Z"
     assert "23:54:59\u201300:00:00" in closed_output[0].text
 
 
@@ -298,7 +391,7 @@ def test_pending_and_cap_merge():
     pending = days.missing(start.date(), ZONE, records, [{"input": "mic-2"}])
     assert len(pending) == 2
     capped = days.capped_lines(pending, ZONE)
-    assert len(capped) == 1 and capped[0].key == "untx:mic-0"
+    assert len(capped) == 1 and capped[0].id == "untx:mic-0"
     assert "13:00:00\u201313:00:02 (finish-cap)" in capped[0].text
 
 

@@ -22,8 +22,6 @@ def test_note(temp_root, stdin, as_json):
     if as_json:
         assert json.loads(result.output) == record
     else:
-        assert (
-            "**nfo**" in result.output
-            and f"<!-- id:note:{record['ts']} -->" in result.output
-        )
+        text = " ".join(record["text"].split())
+        assert result.output.endswith(f"**nfo** {text}\n")
         assert result.output.count("\n") == 1

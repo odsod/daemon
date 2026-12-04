@@ -4,6 +4,7 @@ import typer
 
 from odsod_daemon.components.pin.contract import Pin
 from odsod_daemon.components.transcript.config import local_zone
+from odsod_daemon.components.transcript.contract import format_text
 from odsod_daemon.components.transcript.lines import from_record
 from odsod_daemon.lib import cli, clock, paths, streams
 
@@ -27,6 +28,6 @@ def pin(
     def render(value: Pin) -> str:
         line = from_record(value.model_dump(), local_zone())
         assert line is not None
-        return line.render()
+        return format_text(line)
 
     cli.emit(record, as_json=as_json, text=render)

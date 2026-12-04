@@ -93,6 +93,17 @@ async def test_scripted_meeting_writes_one_record_per_change(
     assert written[3]["names"] == []
 
 
+async def test_meeting_title_is_unescaped(fake_cdp: Any, temp_root: Path) -> None:
+    """Chromium HTML-escapes tab titles; the record holds the plain title."""
+    fake_cdp.add_tab("Meet \u2013 Bi-weekly BIZ &amp; BUILD session", MEET_URL)
+    fake_cdp.snapshot_values = [snapshot(("Alice Smith", ["cls-a"]))]
+    collector = Collector(config(fake_cdp), roots=paths.roots())
+    start = clock.wall()
+    await collector.start(start)
+    await collector.tab_tick(start)
+    assert records(temp_root)[0]["title"] == "Bi-weekly BIZ & BUILD session"
+
+
 async def test_speaking_times_follow_the_debounce(
     fake_cdp: Any, temp_root: Path
 ) -> None:
