@@ -176,8 +176,11 @@ components/diarization/
    `min_sample_s` (1.5 s) and take the L2-normalized mean.
 6. **Link.** Link clusters across chunks when cosine similarity is at
    least `chunk_link_threshold`.
-7. **Number.** Number clusters by first speech: `c0`, `c1`, and so on.
-8. **Match.** Compute each person's print as the L2-normalized mean of
+7. **Merge.** Merge the most alike pair of centroids while their cosine is
+   at least `cluster_merge_threshold` (0.5); the merged centroid is the
+   duration-weighted mean and the ids are numbered again by first speech.
+8. **Number.** Number clusters by first speech: `c0`, `c1`, and so on.
+9. **Match.** Compute each person's print as the L2-normalized mean of
    their trusted samples. A cluster takes a name only when its cosine score
    is at least `voiceprint_threshold` and leads the next person by at least
    `voiceprint_margin`. Otherwise its label is `Speaker N` (`Speaker 1`,
@@ -277,7 +280,8 @@ Section `diarization` (embedding model choice and tuned defaults are set by
     "embedding_model": "set by docs/investigation (spike) and bench",
     "min_duration_on_s": null,
     "min_duration_off_s": null,
-    "cluster_threshold": null,
+    "cluster_threshold": 0.8,
+    "cluster_merge_threshold": 0.5,
     "max_chunk_s": 1800,
     "chunk_link_threshold": null,
     "voiceprint_threshold": null,

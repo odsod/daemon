@@ -16,6 +16,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from odsod_daemon.components.diarization.contract import Segment
+
 
 def l2norm(vector: np.ndarray) -> np.ndarray:
     """Unit length, or zeros for a zero vector. Keeps float32."""
@@ -154,6 +156,64 @@ def link(chunks: Sequence[Sequence[Piece]], threshold: float) -> Link:
         clusters=clusters,
         maps=[{own: ids[int(linked)] for own, linked in m.items()} for m in maps],
     )
+
+
+def merge(
+    clusters: Sequence[Cluster], segments: Sequence[Segment], threshold: float
+) -> tuple[list[Cluster], list[Segment]]:
+    """Merge the most alike centroids while their cosine is at least ``threshold``.
+
+    sherpa over-splits one voice at the cluster threshold, and the copies have
+    near-identical centroids (OpenWhispr's post-pass, ADR-0028). The merged
+    centroid is the duration-weighted mean, its duration is the sum, and the
+    ids are numbered again by first speech, as ``link`` does.
+    """
+    live = {cluster.id: cluster for cluster in clusters}
+    alias = {cluster.id: cluster.id for cluster in clusters}
+    while len(live) > 1:
+        ids = list(live)
+        best, pair = -math.inf, None
+        for position, left in enumerate(ids):
+            for right in ids[position + 1 :]:
+                score = cosine(live[left].embedding, live[right].embedding)
+                if score > best:
+                    best, pair = score, (left, right)
+        if pair is None or best < threshold:
+            break
+        left, right = pair
+        first, second = live[left], live[right]
+        live[left] = Cluster(
+            id=left,
+            embedding=centroid(
+                [first.embedding, second.embedding],
+                [first.duration_s, second.duration_s],
+            ),
+            duration_s=first.duration_s + second.duration_s,
+            first_s=min(first.first_s, second.first_s),
+        )
+        del live[right]
+        for name, target in alias.items():
+            if target == right:
+                alias[name] = left
+    if len(live) == len(clusters):
+        return list(clusters), list(segments)
+    order = sorted(live.values(), key=lambda cluster: cluster.first_s)
+    ids = {cluster.id: f"c{position}" for position, cluster in enumerate(order)}
+    merged = [
+        Cluster(
+            id=ids[cluster.id],
+            embedding=cluster.embedding,
+            duration_s=cluster.duration_s,
+            first_s=cluster.first_s,
+        )
+        for cluster in order
+    ]
+    return merged, [
+        segment.model_copy(
+            update={"cluster": ids[alias.get(segment.cluster, segment.cluster)]}
+        )
+        for segment in segments
+    ]
 
 
 def display_labels(names: Sequence[str | None]) -> list[str]:

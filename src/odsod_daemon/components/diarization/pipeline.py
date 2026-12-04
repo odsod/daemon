@@ -181,7 +181,13 @@ def analyse(
         ),
         key=lambda segment: (segment.start_s, segment.end_s),
     )
-    return Analysis(clusters=link.clusters, segments=segments)
+    analysis = Analysis(clusters=link.clusters, segments=segments)
+    if settings.cluster_merge_threshold is None:
+        return analysis
+    clusters, merged = match.merge(
+        analysis.clusters, analysis.segments, settings.cluster_merge_threshold
+    )
+    return Analysis(clusters=clusters, segments=merged)
 
 
 def _turns(diarizer: engine.Diarizer, chunk: np.ndarray) -> list[engine.Turn]:

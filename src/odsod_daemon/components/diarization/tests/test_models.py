@@ -162,7 +162,7 @@ def test_an_unknown_model_key_raises():
 
 def test_setup_id_covers_the_knobs_and_embedding_id_does_not():
     base = DiarizationConfig()
-    retuned = DiarizationConfig(cluster_threshold=0.8)
+    retuned = DiarizationConfig(cluster_threshold=0.7)
     assert models.setup_id(base) != models.setup_id(retuned)
     assert models.embedding_id(base) == models.embedding_id(retuned)
 
@@ -174,6 +174,7 @@ def test_setup_id_covers_every_knob_of_the_analysis():
         DiarizationConfig(max_chunk_s=600),
         DiarizationConfig(min_sample_s=2.0),
         DiarizationConfig(chunk_link_threshold=0.5),
+        DiarizationConfig(cluster_merge_threshold=None),
     ):
         assert models.setup_id(base) != models.setup_id(change)
     # The voiceprint knobs come after the analysis, so they keep its cache.

@@ -90,6 +90,7 @@ CLUSTERING_KEYS = (
     "min_duration_on_s",
     "min_duration_off_s",
     "cluster_threshold",
+    "cluster_merge_threshold",
     "chunk_link_threshold",
     "max_chunk_s",
     "min_sample_s",

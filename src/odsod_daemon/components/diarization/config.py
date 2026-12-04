@@ -3,8 +3,8 @@
 The model keys name the pins of ``models.py``. The defaults come from the
 model spike (``docs/investigation/2026-12-03-diarization-models.md``): CAM++
 separates the labelled clip best and costs the least RAM and time, the
-segmentation uses 0.3 s and 0.5 s, and the cluster threshold starts at 1.0
-because real recorder audio spreads more than clean studio speech.
+segmentation uses 0.3 s and 0.5 s, and the cluster threshold is 0.8 with a
+centroid merge at 0.5, from the calibration bench.
 
 A knob of `None` waits for the owner bench (ADR-0028); the rest carry a
 starting value the bench tunes. Retries default to 2, because a crash keeps
@@ -28,7 +28,10 @@ class DiarizationConfig(BaseModel):
     embedding_model: str = EMBEDDING_MODEL
     min_duration_on_s: float = Field(default=0.3, gt=0)
     min_duration_off_s: float = Field(default=0.5, ge=0)
-    cluster_threshold: float = Field(default=1.0, gt=0)
+    # sherpa over-splits at 0.8, and the merge pass glues its near copies back
+    # (ADR-0028); `None` turns the pass off.
+    cluster_threshold: float = Field(default=0.8, gt=0)
+    cluster_merge_threshold: float | None = Field(default=0.5, ge=0, le=1)
     # A 3 h talk as float32 needs about 700 MB; 1800 s bounds RAM.
     max_chunk_s: float = Field(default=1800, gt=0)
     # The spike did not measure these three. They are the plan's bench grid
