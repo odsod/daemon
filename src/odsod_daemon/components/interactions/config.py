@@ -7,7 +7,8 @@ from pydantic import BaseModel, Field
 from odsod_daemon.components.interactions.contract import SPEAKER_PAD_S
 
 # ADR-0016 "Batch pass" step 6: how a `sys` line combines the browser's
-# speaking signal with diarization. `signals_first` until bench decides.
+# speaking signal with diarization. `cluster_vote` names a line the browser
+# missed from its cluster's other lines (calibration bench, ADR-0028).
 SpeakerPrecedence = Literal["signals_first", "voiceprint_first", "cluster_vote"]
 
 
@@ -27,4 +28,4 @@ class InteractionsConfig(BaseModel):
     calendar_min_overlap: float = Field(default=0.5, ge=0, le=1)
     calendar_min_s: float = Field(default=300, ge=0)
     calendar_max_event_h: float = Field(default=4, gt=0)
-    speaker_precedence: SpeakerPrecedence = "signals_first"
+    speaker_precedence: SpeakerPrecedence = "cluster_vote"

@@ -60,11 +60,11 @@ Proposed
 
 ### Writes
 
-| Path                                                                 | Kind     |
-| -------------------------------------------------------------------- | -------- |
-| `state/interactions/<day>.jsonl`                                     | Stream   |
-| `state/documents/interactions/<local-day>-<HHMM>-<host>[-<slug>].md` | Document |
-| `state/finished/interactions/<day>.jsonl`                            | Stream   |
+| Path                                                                                | Kind     |
+| ----------------------------------------------------------------------------------- | -------- |
+| `state/interactions/<day>.jsonl`                                                    | Stream   |
+| `state/documents/interactions/<local-day>-<HHMM>-<host>[-<slug>].md`                | Document |
+| `state/finished/interactions/<day>.jsonl`                                           | Stream   |
 | `run/health/pipeline.json`, codes `interactions-waiting`, `diarization-unavailable` | Document |
 
 #### `interactions/` record
@@ -324,11 +324,11 @@ of the pending window, 14 days).
      records (remove `owner_name` and `owner_aliases`, widen the line's
      range by `speaker_pad_s` 0.5 s, largest overlap wins). Combine with
      diarization using `speaker_precedence`:
-     - `signals_first` (default until bench decides): browser name, then
+     - `signals_first`: browser name, then
        voiceprint, then `Speaker N`, then "Others".
      - `voiceprint_first`: voiceprint, then browser name, then `Speaker N`,
        then "Others".
-     - `cluster_vote`: a cluster takes a browser name when that name covers
+     - `cluster_vote` (default, from the calibration bench): a cluster takes a browser name when that name covers
        at least 60% of the cluster's browser-covered time. Otherwise it
        takes the voiceprint, then `Speaker N`, then "Others".
    - Bench measures these rules (`interactions` AC-4, AC-22, AC-23). A
@@ -389,14 +389,14 @@ Section `interactions`:
     "calendar_min_overlap": 0.5,
     "calendar_min_s": 300,
     "calendar_max_event_h": 4,
-    "speaker_precedence": "signals_first"
+    "speaker_precedence": "cluster_vote"
   }
 }
 ```
 
 - `speaker_precedence` sets how `sys` lines combine browser speaking
   signals with diarization (`signals_first`, `voiceprint_first` or
-  `cluster_vote`). Default is `signals_first` until bench decides
+  `cluster_vote`). Default is `cluster_vote`, from the calibration bench
   ([ADR-0028](0028-diarization.md)).
 
 - `meeting_cutoffs` maps a meeting code to a cutoff in seconds, such as
@@ -415,16 +415,16 @@ Section `interactions`:
 
 Component tests use a temp state root, a fake clock and JSONL inputs.
 
-| Test              | Input                                                                                                  | Checks                                                  |
-| ----------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
-| `test_core.py`    | Utterance timelines: 5 min gap, meeting change, pin, profile cutoff, backlog with no `covered`, logout | `interactions` AC-2                                     |
-| `test_core.py`    | `speaking` timelines with overlap, owner tile, no meeting; `mic` lines that repeat `sys` lines         | Names and "Others": AC-3 (logic for AC-4); echo drop    |
-| `test_core.py`    | Table: speech and note line counts around `skip_max_lines`                                             | Skip rule: AC-17                                        |
-| `test_core.py`    | Table: meeting titles, emoji only, none; a taken name                                                  | Title, H1, file name, `-2`: AC-16                       |
-| `test_core.py`    | Crash after the document write, before each record                                                     | One document, one `finished`: AC-8                      |
-| `test_calendar.py` | Event ranges: 49% and 50%, 5 min, 4 h, the link only, a tie; real titles, emoji, a code; the block | `interactions` AC-16, AC-19 to AC-21                    |
-| `test_service.py` | Pending dictation text, then its record; 25 h old interaction                                          | No pass while pending; Warning set, then cleared: AC-12 |
-| `test_service.py` | Old summary keys in the section                                                                        | They load with no error                                 |
+| Test               | Input                                                                                                  | Checks                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| `test_core.py`     | Utterance timelines: 5 min gap, meeting change, pin, profile cutoff, backlog with no `covered`, logout | `interactions` AC-2                                     |
+| `test_core.py`     | `speaking` timelines with overlap, owner tile, no meeting; `mic` lines that repeat `sys` lines         | Names and "Others": AC-3 (logic for AC-4); echo drop    |
+| `test_core.py`     | Table: speech and note line counts around `skip_max_lines`                                             | Skip rule: AC-17                                        |
+| `test_core.py`     | Table: meeting titles, emoji only, none; a taken name                                                  | Title, H1, file name, `-2`: AC-16                       |
+| `test_core.py`     | Crash after the document write, before each record                                                     | One document, one `finished`: AC-8                      |
+| `test_calendar.py` | Event ranges: 49% and 50%, 5 min, 4 h, the link only, a tie; real titles, emoji, a code; the block     | `interactions` AC-16, AC-19 to AC-21                    |
+| `test_service.py`  | Pending dictation text, then its record; 25 h old interaction                                          | No pass while pending; Warning set, then cleared: AC-12 |
+| `test_service.py`  | Old summary keys in the section                                                                        | They load with no error                                 |
 
 - System test (root `tests/test_interactions.py`): JSONL signals,
   utterances, text, a note and dictation; no LLM listens and the host is on
