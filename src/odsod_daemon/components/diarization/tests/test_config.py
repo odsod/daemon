@@ -15,7 +15,8 @@ from odsod_daemon.components.diarization.config import DiarizationConfig
         ("embedding_model", "campplus"),
         ("min_duration_on_s", 0.3),
         ("min_duration_off_s", 0.5),
-        ("cluster_threshold", 1.0),
+        ("cluster_threshold", 0.8),
+        ("cluster_merge_threshold", 0.5),
         ("max_chunk_s", 1800),
         ("chunk_link_threshold", 0.7),
         ("voiceprint_threshold", 0.6),
@@ -34,6 +35,14 @@ def test_knobs_that_wait_for_the_bench_start_unset():
     assert config.max_samples_per_speaker is None
     assert config.harvest_max_s is None
     assert config.timeout_s is None
+
+
+def test_the_merge_pass_can_be_turned_off():
+    assert (
+        DiarizationConfig(cluster_merge_threshold=None).cluster_merge_threshold is None
+    )
+    with pytest.raises(ValidationError):
+        DiarizationConfig(cluster_merge_threshold=1.5)
 
 
 def test_the_seeded_gates_are_the_bench_grid_starts():

@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from odsod_daemon.components.diarization import match
+from odsod_daemon.components.diarization.contract import Segment
 
 
 def piece(cluster, vector, duration=10.0, first=0.0):
@@ -154,3 +155,76 @@ def test_link_keeps_one_centroid_per_voice_and_no_chunks():
 )
 def test_display_labels_name_the_nth_unnamed_voice(names, expected):
     assert match.display_labels(names) == expected
+
+
+def cluster(ident, vector, duration=10.0, first=0.0):
+    return match.Cluster(
+        id=ident,
+        embedding=np.array(vector, dtype=np.float32),
+        duration_s=duration,
+        first_s=first,
+    )
+
+
+def segment(cluster_id, start, end):
+    return Segment(start_s=start, end_s=end, cluster=cluster_id)
+
+
+def test_merge_glues_near_copies_of_one_centroid():
+    clusters = [
+        cluster("c0", [1.0, 0.0], duration=15.0, first=0.0),
+        cluster("c1", [0.99, 0.1], duration=5.0, first=15.0),
+    ]
+    segments = [segment("c0", 0.0, 15.0), segment("c1", 15.0, 20.0)]
+
+    merged, found = match.merge(clusters, segments, 0.5)
+
+    assert [item.id for item in merged] == ["c0"]
+    assert merged[0].duration_s == 20.0
+    assert [item.cluster for item in found] == ["c0", "c0"]
+
+
+def test_merge_keeps_distant_centroids_apart():
+    clusters = [cluster("c0", [1.0, 0.0]), cluster("c1", [0.0, 1.0])]
+    segments = [segment("c0", 0.0, 10.0), segment("c1", 10.0, 20.0)]
+
+    merged, found = match.merge(clusters, segments, 0.5)
+
+    assert [item.id for item in merged] == ["c0", "c1"]
+    assert [item.cluster for item in found] == ["c0", "c1"]
+    # One cluster cannot merge with anything.
+    single = [cluster("c0", [1.0, 0.0])]
+    assert match.merge(single, segments[:1], 0.5)[0][0].id == "c0"
+
+
+def test_the_merged_centroid_weighs_by_duration():
+    clusters = [
+        cluster("c0", [1.0, 0.0], duration=30.0),
+        cluster("c1", [1.0, 1.0], duration=10.0),
+    ]
+    segments = [segment("c0", 0.0, 30.0), segment("c1", 30.0, 40.0)]
+
+    merged, _found = match.merge(clusters, segments, 0.5)
+
+    # 30 s of [1, 0] and 10 s of the unit vector [1, 1] / sqrt(2).
+    expected = np.array([30.0 + 10.0 / 2**0.5, 10.0 / 2**0.5])
+    assert np.allclose(merged[0].embedding, expected / np.linalg.norm(expected))
+
+
+def test_merged_ids_are_numbered_by_first_speech():
+    clusters = [
+        cluster("c0", [0.0, 1.0], first=20.0),
+        cluster("c1", [1.0, 0.0], first=0.0),
+        cluster("c2", [0.99, 0.05], first=10.0),
+    ]
+    segments = [
+        segment("c1", 0.0, 10.0),
+        segment("c2", 10.0, 20.0),
+        segment("c0", 20.0, 30.0),
+    ]
+
+    merged, found = match.merge(clusters, segments, 0.5)
+
+    assert [item.id for item in merged] == ["c0", "c1"]
+    assert [item.first_s for item in merged] == [0.0, 20.0]
+    assert [item.cluster for item in found] == ["c0", "c0", "c1"]

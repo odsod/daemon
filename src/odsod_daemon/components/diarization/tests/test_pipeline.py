@@ -330,7 +330,7 @@ def test_retuning_the_cluster_threshold_keeps_samples_and_references(root):
     seed_diarization(root, input="earlier-interaction")
     write_people(root, "Alice Example")
 
-    retuned = DiarizationConfig(cluster_threshold=0.8)
+    retuned = DiarizationConfig(cluster_threshold=0.7)
     assert models.embedding_id(retuned) == EMBEDDING
     assert models.setup_id(retuned) != SETUP
 
@@ -716,3 +716,36 @@ def test_other_audio_misses_the_analysis_cache(root, monkeypatch, tmp_path):
 
     assert record.outcome == "ok" and record.segments == []
     assert len(list((tmp_path / "cache" / SETUP).glob("*.json"))) == 2
+
+
+def test_the_merge_pass_glues_an_over_split_voice(root):
+    """sherpa splits one voice at 0.8; the merge pass puts it back (ADR-0028)."""
+    write_audio(root, "mic", START, tone(20))
+    fake = FakeDiarizer(
+        plans=[[(0.0, 10.0, 0), (10.0, 20.0, 1)]],
+        vectors=[[1.0, 0.0], [0.99, 0.1]],
+    )
+
+    record = run(root, fake, seconds=20)
+
+    assert list(record.clusters) == ["c0"]
+    assert record.clusters["c0"].duration_s == 20.0
+    assert [s.cluster for s in record.segments] == ["c0", "c0"]
+
+
+def test_no_merge_threshold_keeps_the_clusters_apart(root):
+    write_audio(root, "mic", START, tone(20))
+    fake = FakeDiarizer(
+        plans=[[(0.0, 10.0, 0), (10.0, 20.0, 1)]],
+        vectors=[[1.0, 0.0], [0.99, 0.1]],
+    )
+
+    record = run(
+        root,
+        fake,
+        settings=DiarizationConfig(cluster_merge_threshold=None),
+        seconds=20,
+    )
+
+    assert list(record.clusters) == ["c0", "c1"]
+    assert [s.cluster for s in record.segments] == ["c0", "c1"]
