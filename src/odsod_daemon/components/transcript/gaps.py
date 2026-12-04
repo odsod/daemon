@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from odsod_daemon.components.transcript.config import TranscriptConfig
-from odsod_daemon.components.transcript.contract import Line
+from odsod_daemon.components.transcript.contract import GapLine, iso_local
 from odsod_daemon.lib import clock
 
 
@@ -129,7 +129,7 @@ def lines(
     capture: list[dict],
     config: TranscriptConfig,
     zone: ZoneInfo,
-) -> list[Line]:
+) -> list[GapLine]:
     result = []
     for item in merge(off):
         if (item.end - item.start).total_seconds() <= config.gap_min_s:
@@ -152,14 +152,17 @@ def lines(
                 else f"gap:{clock.iso(part.start)}"
             )
             result.append(
-                Line(
-                    time=start,
-                    tag="gap",
-                    key=key,
+                GapLine(
+                    id=key,
+                    start=iso_local(start),
+                    end=iso_local(end),
                     text=(
                         f"not recording{channel} {start:%H:%M:%S}\u2013"
                         f"{end:%H:%M:%S} ({why})"
                     ),
+                    gap="not-recording",
+                    cause=why,
+                    channels=sorted(part.channels),
                 )
             )
     return result

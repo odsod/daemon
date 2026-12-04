@@ -170,9 +170,12 @@ def seed(
             "coverage", Covered(ts=clock.iso(now), channel=channel, end=clock.iso(now))
         )
     # The transcript worker runs in parallel. Its contract is a fixture here.
-    transcript = state_root / "documents/transcripts/fixture.md"
+    transcript = state_root / "documents/transcripts/fixture.jsonl"
     transcript.parent.mkdir(parents=True)
-    transcript.write_text("Fixture daily transcript.\n")
+    transcript.write_text(
+        '{"kind":"header","type":"transcript","version":2,"host":"test-host",'
+        '"date":"2026-11-23","timezone":"Europe/Stockholm"}\n'
+    )
     write(
         "finished/transcripts",
         FinishedTranscript(
@@ -231,9 +234,10 @@ def test_interactions_document(temp_root, monkeypatch):
     assert len(read(temp_root, "interactions")) == 1
     assert len(read(temp_root, "finished/interactions")) == 1
     assert docs[0].read_text() == content
-    assert (
-        temp_root / "state/documents/transcripts/fixture.md"
-    ).read_text() == "Fixture daily transcript.\n"
+    assert (temp_root / "state/documents/transcripts/fixture.jsonl").read_text() == (
+        '{"kind":"header","type":"transcript","version":2,"host":"test-host",'
+        '"date":"2026-11-23","timezone":"Europe/Stockholm"}\n'
+    )
 
 
 async def test_interactions_ac19_ac20_calendar_titles_both_hosts(
