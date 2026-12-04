@@ -150,6 +150,9 @@ Same cases, same line assignment, same scorer.
 - `voiceprint_threshold` 0.8, `voiceprint_margin` 0.05.
 - `use_signal_samples` off.
 - `interactions.speaker_precedence` `cluster_vote`.
+- Voiceprints only for people the owner chooses (daily collaborators);
+  everyone else is named by `cluster_vote` in meetings and stays
+  `Speaker N` outside (owner decision, 2026-12-04).
 - The right-name share without signals (AC-22, 80%) misses on this set;
   it is bound by how many clusters each person has enrolled, and the replay
   shows it rises as the vault names clusters.

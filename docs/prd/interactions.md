@@ -43,18 +43,22 @@
   in short form, such as `2026-11-22-1500-work-laptop-weekly-sync.md`.
   With no meeting title, or a title of only emoji, the name ends at the
   host. A second document with the same name gets `-2`.
-- Speaker names (owner decisions, 2026-11-23 and 2026-12-03):
+- Speaker names (owner decisions, 2026-11-23, 2026-12-03 and 2026-12-04):
   - on a desktop or laptop, the owner's own lines are the owner;
   - on a portable recorder, and for desktop lines with no meeting name,
     diarization splits voices into clusters and names known speakers from
     voiceprints, or gives each unknown voice a stable "Speaker 1",
     "Speaker 2", … across the interaction;
-  - in a meeting, other lines get names from the meeting's speaking
-    indicator and voiceprints (bench confirms which source wins);
+  - in a meeting, each voice cluster takes the speaking-indicator name that
+    covers most of its time, so a noisy indicator still names whole
+    voices; a voiceprint names a cluster the indicator does not;
+  - voiceprints exist only for people the owner chooses: the daily
+    collaborators. Everyone else is named by the speaking indicator in
+    meetings and stays "Speaker N" outside them;
   - when diarization is off or fails, unnamed lines fall back to "Room"
     (portable recorder) or "Others" (desktop);
   - speaker fixes made during vault ingest feed future recordings with no
-    extra owner step;
+    extra owner step, for the people the owner chose;
   - each document is published once, after diarization finishes.
 - A missing or wrong name never stops a document.
 - The document has no summary (owner decision, 2026-11-25). The vault's
@@ -160,12 +164,17 @@ The 5 min cutoff comes from ADR-0005. Other numbers are targets.
     free events never match. _Check: system test._
 21. **AC-21** A missing, locked or failing calendar never stops or delays a
     document. _Check: system test._
-22. **AC-22** Outside meetings, at least 80% of speech time from known
-    voices gets the right name, and at least 85% of speech time from
-    unknown voices stays in the right "Speaker N" cluster (proposals;
-    bench confirms). _Check: bench._
-23. **AC-23** At most 2% of speech time from unknown voices gets a wrong
-    person's name (proposal; bench confirms). _Check: bench._
+22. **AC-22** Outside meetings, at least 80% of speech time from enrolled
+    voices (the people the owner chose) gets the right name after two weeks
+    of enrollment, and at least 85% of speech time from other voices stays
+    in the right "Speaker N" cluster. The 2026-12-04 bench, with 2 to 4
+    enrolled clusters per person, gave 64% and 100%; recheck after two
+    weeks of live enrollment. _Check: bench._
+23. **AC-23** At most 2% of speech time from voices that are not enrolled
+    gets an enrolled person's name. With few enrolled people, every stranger
+    is near one of them, so the voiceprint gate stays strict and a miss
+    falls back to the indicator or "Speaker N" (2026-12-04 bench: 0.26%).
+    _Check: bench._
 24. **AC-24** Diarization finishes within the AC-1 delay limit (at most 24 h
     after the interaction ends), and a diarization failure never blocks or
     drops a document. _Check: system test; bench._
