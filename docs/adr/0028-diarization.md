@@ -206,8 +206,16 @@ components/diarization/
 - Enrollment is the owner's choice (owner decision, 2026-12-04). Only the
   people the owner lists in `people.yaml` get voiceprints: the daily
   collaborators. The vault ingest adds `voices` references only to existing
-  entries and never adds a person for a voice. Everyone else is named by `cluster_vote` in meetings and
-  stays `Speaker N` outside them.
+  entries and never adds a person for a voice. Everyone else is named by
+  `cluster_vote` in meetings and stays `Speaker N` outside them.
+- `odsodctl bench voices [--days 14]` suggests `voices` references, and
+  writes nothing. For each listed person, it takes meeting clusters whose
+  `sys` lines the browser names clearly (at least 10 s, at least 80% one
+  name). It then checks each cluster against the person's other voices: a
+  cosine of at least 0.8, and at least 0.2 ahead of the next person. A
+  clear cluster that agrees is `add`, a listed one that no longer agrees
+  is `drop`. The agent edits `people.yaml` from that list, so the prints
+  grow as attribution gets better.
 - With few prints, an unknown voice always lands near one of them (a
   stranger scored 0.77 against a colleague; genuine prints 0.85 to 0.94).
   So `voiceprint_threshold` stays strict at 0.8: a miss costs a

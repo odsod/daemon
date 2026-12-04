@@ -141,6 +141,9 @@
   `voiceprint_threshold` 0.8, `cluster_vote`. sherpa kept over pyannote.
 - 2026-12-04: owner decision: voiceprints only for people the owner lists
   in `people.yaml`; AC-22 is rechecked after two weeks of enrollment.
+- 2026-12-04: seven daily collaborators enrolled from 34 meeting clusters;
+  the first live meetings named them with no false names.
+  `odsodctl bench voices` suggests new references as attribution grows.
 
 ## Decisions to confirm
 

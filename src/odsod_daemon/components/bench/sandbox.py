@@ -574,7 +574,7 @@ def _people_yaml(path: Path) -> list[Person]:
     return [Person.model_validate(item) for item in raw]
 
 
-def _host_people(roots: paths.Roots) -> list[Person]:
+def host_people(roots: paths.Roots) -> list[Person]:
     path = roots.config / "people.yaml"
     return [] if not path.exists() else _people_yaml(path)
 
@@ -583,7 +583,7 @@ def setup_people(roots: paths.Roots, setup: setups.Setup) -> list[Person]:
     """The setup's own `people.yaml`, or the host's."""
     chosen = setup.diarization
     if chosen is None or chosen.people_file is None:
-        return _host_people(roots)
+        return host_people(roots)
     path = Path(chosen.people_file)
     if not path.is_file():
         raise ValueError(f"{path}: people.yaml not found")

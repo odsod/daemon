@@ -334,4 +334,20 @@ def replay_command(
     cli.emit(result, as_json=as_json, text=replay.render)
 
 
+@app.command("voices")
+def voices_command(
+    days: int = typer.Option(14, "--days", help="Meetings of the last N days."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Suggest people.yaml voices from meetings the browser named clearly."""
+    from odsod_daemon.components.bench import enrol
+
+    try:
+        result = enrol.suggest(paths.roots(), days)
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    cli.emit(result, as_json=as_json, text=enrol.render)
+
+
 __all__ = ["app"]

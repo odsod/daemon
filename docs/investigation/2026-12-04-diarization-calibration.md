@@ -161,4 +161,6 @@ Same cases, same line assignment, same scorer.
 
 - Recalibrate the gate after a month of vault enrollment; prints from many
   meetings should lift the genuine scores of thinly enrolled people.
+- `odsodctl bench voices` lists the clear clusters to add and the listed
+  ones that no longer agree, so enrollment can grow between recalibrations.
 - Non-meeting "Others" calibration needs owner labels (no browser names).
