@@ -106,8 +106,8 @@
   same words, 48 had more (split words joined: "mc | P" → "MCP"), and 5 had
   under 60%. At 2000 ms: 183 merged, 9 under 60%.
 - Gains: whole sentences, joined words, fewer edge phantoms ("Hehehehe |
-  Yeah. | Det är så..." → "since we are named way our agent is named wayne
-  …").
+  Yeah. | Det är så..." → one whole sentence about the company and its
+  agent).
 - Risk: whisper can skip the start of a long clip that begins with short
   fragments (sys 09:33: four lines at 500 ms, none at 1500 ms, the last one
   at 2000 ms). About 5-9 clips an hour.
