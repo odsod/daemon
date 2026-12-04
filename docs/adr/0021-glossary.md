@@ -15,9 +15,10 @@ Accepted. Replaces `config/glossary.txt` in
 
 - A term list tells whisper and the LLM how to spell a term. It cannot say
   what a term is or how it gets misheard.
-- The first live meetings (2026-11-24) show the need: "Way" is a company and
-  "Wayne" is an AI agent made by Way. A blind replace "Wayne → Way" breaks
-  every mention of the agent. Only an LLM with context can tell them apart.
+- The first live meetings (2026-11-24) show the need: one term is a company
+  name, and a near-identical term is an AI agent that company makes. A
+  blind replace of the agent's name to the company's breaks every mention
+  of the agent. Only an LLM with context can tell them apart.
 - Research (`docs/research/`): all tools keep a term list for the ASR
   prompt (voxtype, YazSes, OpenWhispr, Handy). Mishearings are blind
   replacements or phonetic fuzzy matches with no context (voxtype, YazSes,
@@ -58,7 +59,7 @@ Accepted. Replaces `config/glossary.txt` in
 
 - Three files (terms, replacements, context): one entry per term keeps the
   facts about a term in one place.
-- A replacement map: wrong without context (the Way and Wayne case).
+- A replacement map: wrong without context (the company and agent case).
 - All entries in every cleanup prompt: long prompts, and hints for terms
   that are not in the text invite wrong fixes.
 
