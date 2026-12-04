@@ -121,6 +121,10 @@ All numbers are proposed targets for the owner to confirm.
 19. **AC-19** On the labelled bench clips, at least 97% of clips with no
     speech give no line (target; bench confirms), and at most 1% of clips
     with 3 or more spoken words lose their line. _Check: bench._
+20. **AC-20** `odsodctl transcript --from HH:MM --to HH:MM` prints only the
+    lines of that range of the day, in time order, in at most 1 s. A
+    delivered transcript is JSON Lines, one record per line, with start
+    and end times. _Check: system test._
 
 ## Boundaries
 

@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed
+Proposed. The line format of "The daily transcript" and
+"`odsodctl transcript`" are amended by
+[ADR-0029](0029-structured-transcripts.md).
 
 ## Date
 
@@ -56,12 +58,12 @@ Proposed
 
 ### Writes
 
-| Path                                                | Kind                  | Writer       |
-| --------------------------------------------------- | --------------------- | ------------ |
-| `state/documents/transcripts/<local-day>-<host>.md` | Markdown, append-only | `transcript` |
-| `state/finished/transcript/<day>.jsonl`             | Stream                | `transcript` |
-| `state/events/user/<day>.jsonl`, kind `note`        | Stream                | `note`       |
-| `state/events/user/<day>.jsonl`, kind `pin`         | Stream                | `pin`        |
+| Path                                                   | Kind                          | Writer       |
+| ------------------------------------------------------ | ----------------------------- | ------------ |
+| `state/documents/transcripts/<local-day>-<host>.jsonl` | JSONL, append-only (ADR-0029) | `transcript` |
+| `state/finished/transcript/<day>.jsonl`                | Stream                        | `transcript` |
+| `state/events/user/<day>.jsonl`, kind `note`           | Stream                        | `note`       |
+| `state/events/user/<day>.jsonl`, kind `pin`            | Stream                        | `pin`        |
 
 #### `events/user/` records
 
@@ -121,13 +123,13 @@ Then one line per event, in arrival order:
 
 #### `finished/transcript/` record
 
-| Field      | Seam  | Meaning                            |
-| ---------- | ----- | ---------------------------------- |
-| `kind`     | yes   | `finished`                         |
-| `document` | yes   | File name, `<local-day>-<host>.md` |
-| `type`     | yes   | `transcripts`                      |
-| `day`      | extra | The local day                      |
-| `capped`   | extra | true when the 48 h cap finished it |
+| Field      | Seam  | Meaning                               |
+| ---------- | ----- | ------------------------------------- |
+| `kind`     | yes   | `finished`                            |
+| `document` | yes   | File name, `<local-day>-<host>.jsonl` |
+| `type`     | yes   | `transcripts`                         |
+| `day`      | extra | The local day                         |
+| `capped`   | extra | true when the 48 h cap finished it    |
 
 - A transcript is finished when its `finished` record exists. transcript
   writes nothing to the day file after it. publishing reads only
