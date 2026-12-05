@@ -94,13 +94,15 @@
 - 2026-12-05: merged (#87) and cut over. 26 live days converted, both
   hosts installed from git with capture kept running, no file sent again.
   Brain PR moved 19 vault days and 34 interactions, and fixed
-  `glossary-usage.py` for `spk:`. Open owner check: the first `.jsonl` day
-  (2026-12-05) is delivered once after midnight.
+  `glossary-usage.py` for `spk:`.
+- 2026-12-05: the vault stops getting daily transcripts
+  ([plan](2026-12-05-vault-holds-interactions.md)), so no delivery check
+  is left.
 
 ## Decisions
 
 - `odsodctl transcript --json` breaks its line shape (`time`, `key` become
   `start`, `id`). No alias is kept.
-- Daily records leave out `heard` and the `raw` flag. Add them if agents
-  need what ASR heard after the 14-day window.
+- Daily records leave out `heard` and the `raw` flag. ADR-0030 later added
+  `heard`.
 - Local times with offset, not UTC, in the records.
