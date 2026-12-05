@@ -1,6 +1,6 @@
 # Plan: The vault holds interactions
 
-- Status: In progress
+- Status: Done 2026-12-05
 - Depends on: [2026-12-04-structured-transcripts](2026-12-04-structured-transcripts.md)
 - Design: [ADR-0030](../adr/0030-vault-holds-interactions.md); PRDs
   [`live-transcript`](../prd/live-transcript.md) AC-12,
@@ -53,3 +53,7 @@
 ## Progress log
 
 - 2026-12-05: owner decided the vault gets interactions only; plan made.
+- 2026-12-05: review found 3 Medium issues; all fixed. Merged (#89), both
+  hosts installed from git with capture kept running. Vault target is
+  `["interactions"]`; retention kept all 27 transcripts; a live laptop
+  line has `heard`. Brain PR removed `raw/transcripts/`.
