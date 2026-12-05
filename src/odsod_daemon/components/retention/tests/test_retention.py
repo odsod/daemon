@@ -128,3 +128,32 @@ def test_command_deletes_old_audio_of_satellites(
     assert result.exit_code == 0, result.output
     assert not old.exists()
     assert young.exists()
+
+
+def test_command_keeps_everything_but_audio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-0030: transcripts and streams stay; only old audio goes."""
+    _config(tmp_path)
+    monkeypatch.setenv("ODSOD_DAEMON_ROOT", str(tmp_path))
+    old = [
+        _touch(tmp_path, "mic", "20200101T00Z"),
+        _touch(tmp_path / "state/hosts/laptop", "mic", "20200101T00Z"),
+    ]
+    kept = []
+    for root in (tmp_path / "state", tmp_path / "state/hosts/laptop"):
+        for relative in (
+            "documents/transcripts/2020-01-01-host.jsonl",
+            "documents/interactions/2020-01-01-host-0000.md",
+            "text/2020-01-01.jsonl",
+            "events/signals/2020-01-01.jsonl",
+            "utterances/ambient/2020-01-01.jsonl",
+        ):
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("{}\n")
+            kept.append(path)
+    result = CliRunner().invoke(app, ["retention"])
+    assert result.exit_code == 0, result.output
+    assert not any(path.exists() for path in old)
+    assert all(path.exists() for path in kept)

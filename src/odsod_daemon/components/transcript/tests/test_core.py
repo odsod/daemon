@@ -85,6 +85,20 @@ def test_lines(index, tag):
         assert (line.event, line.title, line.end) == ("end", None, None)
 
 
+def test_heard_only_when_cleanup_changed_the_text():
+    changed = lines.from_record({**RECORDS[1], "heard": "what asr heard"}, ZONE)
+    kept = lines.from_record(RECORDS[1], ZONE)
+    assert changed is not None and kept is not None
+    record = json.loads(changed.model_dump_json())
+    assert record["heard"] == "what asr heard"
+    assert list(record)[-1] == "heard"
+    assert parse_file(changed.model_dump_json() + "\n") == [changed]
+    plain = json.loads(kept.model_dump_json())
+    assert "heard" not in plain
+    assert plain["lang"] is None
+    assert "heard" not in kept.model_dump()
+
+
 @pytest.mark.parametrize(
     "outcome,expected", [("empty", None), ("failed", "gap"), ("expired", "gap")]
 )
