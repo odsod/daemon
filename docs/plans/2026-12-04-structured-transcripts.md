@@ -1,6 +1,6 @@
 # Plan: Structured transcript documents
 
-- Status: Active
+- Status: Done 2026-12-05
 - Depends on: none
 - Design: [ADR-0029](../adr/0029-structured-transcripts.md),
   [ADR-0015](../adr/0015-transcript.md) "The daily transcript",
@@ -91,6 +91,11 @@
   all fixed. Rehearsal: 24 days converted, 3,210 duplicate ids dropped
   (`2026-11-25-odsod-x1-carbon` held its day twice, after a resume from
   suspend), a second run changes nothing, publish sends nothing again.
+- 2026-12-05: merged (#87) and cut over. 26 live days converted, both
+  hosts installed from git with capture kept running, no file sent again.
+  Brain PR moved 19 vault days and 34 interactions, and fixed
+  `glossary-usage.py` for `spk:`. Open owner check: the first `.jsonl` day
+  (2026-12-05) is delivered once after midnight.
 
 ## Decisions
 
