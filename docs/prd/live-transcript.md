@@ -1,10 +1,11 @@
 # PRD: Live transcript
 
 - Status: Accepted
-- Updated: 2026-11-26
+- Updated: 2026-12-05
 - Design: [ADR-0002](../adr/0002-high-level-architecture.md),
   [ADR-0003](../adr/0003-filesystem-interface.md),
-  [ADR-0005](../adr/0005-components-and-implementation.md)
+  [ADR-0005](../adr/0005-components-and-implementation.md),
+  [ADR-0030](../adr/0030-vault-holds-interactions.md)
 
 ## Problem
 
@@ -47,8 +48,8 @@
   `odsodctl sync resume` or "Resume sync" → the missed lines appear. The
   pause stays on after a restart.
 - The local day ends and all its lines are done → the transcript is
-  finished and copied to the configured targets, such as the vault inbox.
-  It never changes after that.
+  finished and stays on the base. It is copied only to targets that ask
+  for transcripts; the vault does not. It never changes after that.
 - Lines of the day are still missing 48 h after the day ends → the
   transcript is finished anyway. A gap line names each range that was never
   transcribed.
@@ -97,7 +98,8 @@ All numbers are proposed targets for the owner to confirm.
 11. **AC-11** After one hour with the inference host down, the missed lines
     appear at most 30 min after it returns, with their own times. _Check:
     system test._
-12. **AC-12** The transcript is in the targets at most 10 min after the
+12. **AC-12** The transcript is kept on the base and is never deleted. It
+    is in each target that asks for transcripts at most 10 min after the
     local day ends and all its lines are done, and at most 48 h after the
     day ends in all cases. At 48 h, a gap line names each range that was
     never transcribed. A delivered transcript never changes. Transcripts
@@ -144,8 +146,8 @@ All numbers are proposed targets for the owner to confirm.
 - A local speech-to-text model on laptops as a fallback when no inference
   host is reachable. The inference host is on the tailnet, so it is
   reachable away from home too (owner decision, 2026-11-23).
-- Merging transcripts of the same day from several hosts. The vault's
-  ingest agent does it (owner decision, 2026-11-23).
+- Merging transcripts of the same day from several hosts. Agents read
+  each host's file (owner decision, 2026-11-23).
 
 ## Open questions
 

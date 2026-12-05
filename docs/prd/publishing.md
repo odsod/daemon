@@ -1,14 +1,16 @@
 # PRD: Publishing
 
 - Status: Accepted
-- Updated: 2026-11-23
+- Updated: 2026-12-05
 - Design: [ADR-0003](../adr/0003-filesystem-interface.md),
-  [ADR-0005](../adr/0005-components-and-implementation.md)
+  [ADR-0005](../adr/0005-components-and-implementation.md),
+  [ADR-0030](../adr/0030-vault-holds-interactions.md)
 
 ## Problem
 
-- The owner's second brain lives in the vault. Daily transcripts and
-  interaction documents must arrive there with no action.
+- The owner's second brain lives in the vault. Interaction documents must
+  arrive there with no action. Daily transcripts stay on the base
+  ([ADR-0030](../adr/0030-vault-holds-interactions.md)).
 - The owner and the vault's ingest agent must be free to move, edit or
   delete what arrives, with no effect on the daemon.
 - The vault will be version controlled. Records come from several hosts
@@ -18,7 +20,7 @@
 
 - Config lists targets, such as the vault inbox. Each target names the
   document types it gets: daily transcripts, interaction documents, or
-  both.
+  both. The vault gets interaction documents only.
 - A document is finished → it is copied to each target that wants it. The
   daemon never changes or reads the copy afterwards.
 - Document names include the host, so documents from several hosts in one

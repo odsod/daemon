@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed
+Proposed. The vault target gets only `interactions`
+([ADR-0030](0030-vault-holds-interactions.md)).
 
 ## Date
 
@@ -195,7 +196,7 @@ Section `publishing`:
       {
         "name": "vault",
         "dir": "~/Code/git.lan/odsod/brain/inbox",
-        "types": ["transcripts", "interactions"]
+        "types": ["interactions"]
       }
     ],
     "scan_s": 5,

@@ -4,7 +4,9 @@
 
 Proposed. Amends "The daily transcript" and "`odsodctl transcript`" in
 [ADR-0015](0015-transcript.md), and the transcript body in
-[ADR-0016](0016-interactions.md).
+[ADR-0016](0016-interactions.md). Amended by
+[ADR-0030](0030-vault-holds-interactions.md): `heard`, and which targets
+get the transcript.
 
 ## Date
 
@@ -21,8 +23,9 @@ Proposed. Amends "The daily transcript" and "`odsodctl transcript`" in
   date and no language. Meeting and gap data are prose
   (`started: <title> (<platform> <code>)`,
   `not recording <HH:MM:SS>–<HH:MM:SS> (<cause>)`).
-- The structured source, `text/`, is internal and leaves after the 14-day
-  pending window (ADR-0003). The vault keeps only the document.
+- The structured source, `text/`, is internal. Consumers read only the
+  14-day pending window (ADR-0003); retention never deletes it. The vault
+  keeps only the document.
 - The vault gives daily transcripts no wiki page. Their readers are agents.
   Interaction documents are pages that the owner reads in Obsidian, and
   the wiki mirrors their names.
@@ -39,8 +42,9 @@ Proposed. Amends "The daily transcript" and "`odsodctl transcript`" in
 
 ### Daily transcript: JSONL
 
-- Path: `state/documents/transcripts/<local-day>-<host>.jsonl`. Publishing
-  delivers it under the same name. Nothing in publishing changes
+- Path: `state/documents/transcripts/<local-day>-<host>.jsonl`. A target
+  with `transcripts` in `types` gets it under the same name (ADR-0030).
+  Nothing in publishing changes
   (ADR-0017): the `finished` record's `document` names the file.
 - Each record is one line of JSON, written with one `write` call, in
   arrival order, as before. The append-only, crash and restart rules of
@@ -81,6 +85,7 @@ Extra fields by tag:
 | Tag                 | Field      | Meaning                                                 |
 | ------------------- | ---------- | ------------------------------------------------------- |
 | `mic`, `sys`, `dic` | `lang`     | Language of the `text` record, or `null`                |
+| `mic`, `sys`, `dic` | `heard`    | What ASR heard, when cleanup changed it; else absent    |
 | `mtg`               | `event`    | `start` or `end`                                        |
 | `mtg`               | `platform` | `meet`, `teams`, …                                      |
 | `mtg`               | `code`     | Meeting code                                            |
