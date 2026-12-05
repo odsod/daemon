@@ -43,6 +43,7 @@ def from_record(record: dict, zone: ZoneInfo) -> LineRecord | None:
             text=record["text"],
             tag=record["channel"],
             lang=record.get("language"),
+            heard=record.get("heard"),
         )
     at = iso_local(clock.parse_iso(record.get("at", record["ts"])).astimezone(zone))
     if kind in ("note", "pin"):

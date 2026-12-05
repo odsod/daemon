@@ -12,7 +12,15 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    ValidationError,
+    model_serializer,
+)
 
 DOCUMENT_TYPE = "transcripts"
 log = logging.getLogger(__name__)
@@ -52,6 +60,16 @@ class SpeechLine(LineBase):
     end: str
     text: str
     lang: str | None
+    heard: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _drop_empty_heard(self, handler: SerializerFunctionWrapHandler) -> Any:
+        # ADR-0029: `heard` is absent when cleanup kept the text; the other
+        # `null` fields stay.
+        data = handler(self)
+        if data.get("heard") is None:
+            data.pop("heard", None)
+        return data
 
 
 class EventLine(LineBase):
