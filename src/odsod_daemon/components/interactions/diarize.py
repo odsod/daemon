@@ -11,7 +11,9 @@ import asyncio
 import contextlib
 import logging
 import os
+import shutil
 import signal
+import sys
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -84,7 +86,8 @@ def command(
 ) -> list[str]:
     """The child command, with the owner's names for the sample harvest."""
     argv = [
-        "odsodctl",
+        # The unit PATH lacks the tool venv: fall back to this interpreter's.
+        shutil.which("odsodctl") or str(Path(sys.executable).with_name("odsodctl")),
         "diarize",
         "run",
         "--host",
