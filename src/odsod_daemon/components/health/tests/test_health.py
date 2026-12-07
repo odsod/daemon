@@ -607,6 +607,7 @@ async def test_a_failed_calendar_service_is_an_error(tmp_path: Path) -> None:
         ("recorder-file", "warning"),
         ("recorder-clock", "warning"),
         ("recorder-disk", "error"),
+        ("diarization-unavailable", "warning"),
     ],
 )
 async def test_recorder_faults_have_a_severity(tmp_path: Path, code, severity):

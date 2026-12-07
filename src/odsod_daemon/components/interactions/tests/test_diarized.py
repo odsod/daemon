@@ -3,7 +3,9 @@
 import asyncio
 import json
 import os
+import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -392,6 +394,18 @@ async def test_a_stale_failed_record_reports_its_own_error(worker, monkeypatch):
 
 
 # --- point 7: the child seam ---
+
+
+def test_the_child_is_the_odsodctl_next_to_the_interpreter(monkeypatch):
+    """The unit PATH lacks the tool venv, so a bare `odsodctl` is not found."""
+    monkeypatch.setenv("PATH", "/usr/bin")
+    boundary = Boundary(
+        id="i", start=NOW, end=NOW, meeting=None, end_cause=None, inputs=[]
+    )
+
+    argv = diarize.command(boundary, "test-host", "sys", C)
+
+    assert argv[0] == str(Path(sys.executable).with_name("odsodctl"))
 
 
 @pytest.mark.looptime(False)

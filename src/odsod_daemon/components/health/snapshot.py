@@ -42,6 +42,7 @@ SEVERITY: dict[str, Severity] = {
     "recorder-file": "warning",
     "recorder-clock": "warning",
     "recorder-disk": "error",
+    "diarization-unavailable": "warning",
 }
 
 
