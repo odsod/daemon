@@ -6,6 +6,7 @@ from functools import partial
 from pathlib import Path
 
 import pytest
+from dbus_fast import Message, MessageType
 
 from odsod_daemon.components.shortcuts import kwin_install
 from odsod_daemon.components.shortcuts.contract import LIST_PATH
@@ -201,6 +202,30 @@ async def test_failed_reload_is_retried_at_the_next_start(tmp_path: Path):
 
     assert kde.calls[-1] == "reconfigure"
     assert kwin_install.enabled(kde.kwinrc)
+
+
+class FakeBus:
+    """Record the method calls sent to KWin."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str | None, str | None, list]] = []
+
+    async def call(self, message: Message) -> Message:
+        self.calls.append((message.path, message.member, message.body))
+        return Message(message_type=MessageType.METHOD_RETURN, reply_serial=1)
+
+
+async def test_reload_unloads_the_running_script_before_reconfigure():
+    # KWin reconfigure keeps a running script; unloadScript makes it load the
+    # new package.
+    bus = FakeBus()
+
+    await kwin_install.reload(bus)  # type: ignore[arg-type]
+
+    assert bus.calls == [
+        ("/Scripting", "unloadScript", ["odsod-daemon"]),
+        ("/KWin", "reconfigure", []),
+    ]
 
 
 @pytest.mark.parametrize(
