@@ -122,11 +122,11 @@
       "resourceClass": "org.kde.spectacle"
     },
     {
-      "actionId": ["kwin", "[odsod] spotify", "KWin", ""],
+      "actionId": ["kwin", "[odsod] music-assistant", "KWin", ""],
       "key": "Meta+.",
       "kind": "app",
-      "command": ["flatpak", "run", "com.spotify.Client"],
-      "resourceClass": "com.spotify.Client",
+      "command": ["music-assistant"],
+      "resourceClass": "music-assistant-companion",
       "noBorder": true
     },
     {
