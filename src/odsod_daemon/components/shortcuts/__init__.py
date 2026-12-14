@@ -53,7 +53,7 @@ async def serve(*, once: bool = False) -> None:
         shortcuts = contract.load().shortcuts
         bus.export(contract.OBJECT_PATH, Shortcuts(shortcuts, DBusKGlobalAccel(bus)))
         await bus.request_name(contract.BUS_NAME)
-        await kwin_install.ensure(reload=partial(kwin_install.reconfigure, bus))
+        await kwin_install.ensure(reload=partial(kwin_install.reload, bus))
         if not once:
             await bus.wait_for_disconnect()
     finally:

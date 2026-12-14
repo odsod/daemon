@@ -165,15 +165,24 @@ async def ensure(
         return False
 
 
-async def reconfigure(bus: MessageBus) -> None:
-    """Ask KWin to reload its config and plugins."""
-    reply = await bus.call(
-        Message(
-            destination="org.kde.KWin",
-            path="/KWin",
-            interface="org.kde.KWin",
-            member="reconfigure",
+async def reload(bus: MessageBus) -> None:
+    """Unload the script, then have KWin reload its config and plugins.
+
+    Reconfigure alone keeps a running script, so it would keep the old list.
+    """
+    for path, interface, member, signature, body in (
+        ("/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", [PLUGIN_ID]),
+        ("/KWin", "org.kde.KWin", "reconfigure", "", []),
+    ):
+        reply = await bus.call(
+            Message(
+                destination="org.kde.KWin",
+                path=path,
+                interface=interface,
+                member=member,
+                signature=signature,
+                body=body,
+            )
         )
-    )
-    if reply is not None and reply.message_type == MessageType.ERROR:
-        raise RuntimeError(f"reconfigure: {reply.error_name}: {reply.body}")
+        if reply is not None and reply.message_type == MessageType.ERROR:
+            raise RuntimeError(f"{member}: {reply.error_name}: {reply.body}")

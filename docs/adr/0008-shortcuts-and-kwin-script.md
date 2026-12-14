@@ -91,7 +91,7 @@ Accepted
 | KWin scripting (JavaScript API)  | `registerShortcut`, `workspace`, `callDBus`                   |
 | KGlobalAccel over D-Bus          | `action`, `setForeignShortcut`, `unregister`, `shortcutNames` |
 | `kpackagetool6`, `kwriteconfig6` | Install the script; enable the plugin                         |
-| `org.kde.KWin` over D-Bus        | `reconfigure` to load the plugin                              |
+| `org.kde.KWin` over D-Bus        | `unloadScript`, `reconfigure` to reload the plugin            |
 | `systemd-run --user --scope`     | Launch apps outside the session service's cgroup              |
 | `dbus-fast` (asyncio)            | Session bus client and server                                 |
 
@@ -185,10 +185,12 @@ own script. `odsodctl install` does not
 2. Compare it, file by file, with `$XDG_DATA_HOME/kwin/scripts/odsod-daemon/`.
 3. Equal: do nothing. KWin keeps the loaded script, and no chord drops.
 4. Different or missing: `kpackagetool6 --type=KWin/Script --upgrade <tmp>`
-   (or `--install`), set `odsod-daemonEnabled=false`, call
-   `org.kde.KWin /KWin reconfigure`, then set it `true` and call
-   `reconfigure` again. KWin unloads the old script and loads the new one.
-   This is the toggle that the `machine` repo uses today.
+   (or `--install`), set `odsod-daemonEnabled=false` and reload, then set
+   it `true` and reload again. A reload is `org.kde.kwin.Scripting
+   /Scripting unloadScript odsod-daemon`, then `org.kde.KWin /KWin
+   reconfigure`. Reconfigure alone keeps a running script and its old
+   list. The `false` step leaves a failed install disabled, so the next
+   start tries again.
 5. A failed step gets three tries with backoff, then one log line. The
    session service keeps running; dictation does not depend on it.
 
