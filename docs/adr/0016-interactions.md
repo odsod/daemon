@@ -8,13 +8,14 @@ Proposed. The transcript body is amended by
 ## Date
 
 2026-11-23. Changed 2026-11-25: no LLM summary. Changed 2026-12-03: speaker diarization and voiceprints ([ADR-0028](0028-diarization.md)).
+Changed 2026-12-25: raw speech-to-text lines.
 
 ## Context
 
 - A day of transcript is too long to read again. The owner wants each
   meeting or talk as one short document: who took part, who said what, and
   what came out of it (`interactions` PRD).
-- The live pass gives cleaned text per utterance with no speaker names
+- The live pass gives text per utterance with no speaker names
   (ADR-0002, principle 10). The batch pass adds names with full context,
   hours later if need be.
 - Meeting names come from the browser's speaking indicator (ADR-0014).
@@ -128,17 +129,16 @@ diarization:
 ## Transcript
 
 [15:00:05] **Owner Name:** Shall we start with the migration? <!-- id:mic-20261122T140005.000Z -->
-[15:00:12] **Alice Example:** Yes. The partitions cause gaps. <!-- id:sys-20261122T140012.000Z spk:c0 heard: Yes. The partition is called gaps. -->
+[15:00:12] **Alice Example:** Yes. The partition is called gaps. <!-- id:sys-20261122T140012.000Z spk:c0 -->
 [15:03:40] 📝 **Note:** check the CDC lag numbers
 ```
 
 - Each speech line ends with an HTML comment, hidden when rendered: the
-  utterance ID (`odsodctl audio play <id>`, ADR-0011), `spk:<cluster>`
+  utterance ID (`odsodctl audio play <id>`, ADR-0011), and `spk:<cluster>`
   when diarization assigned a cluster to the line
-  ([ADR-0028](0028-diarization.md)), and `heard:` with
-  the ASR text when cleanup changed the line (the `heard` field of the
-  `text` record, ADR-0012). `--` in that text becomes `- -`, so the comment
-  stays valid.
+  ([ADR-0028](0028-diarization.md)). The line is what whisper wrote
+  (ADR-0012). Documents from before 2026-12-25 hold text that a local LLM
+  cleaned, and `heard:` with the ASR text where it changed the line.
 - `diarization:` in front matter holds `c0 -> {label, name, score, source}`
   for each cluster when diarization ran, so the vault ingest agent can add
   references to `people.yaml` ([ADR-0028](0028-diarization.md)). Omitted
@@ -212,8 +212,8 @@ diarization:
 
 ### Outside dependencies
 
-- None on the inference host. Interactions call no LLM. llama-server now
-  serves cleanup only ([ADR-0023](0023-inference-servers.md)).
+- None on the inference host. Interactions call no LLM. llama-server
+  serves dictation cleanup only ([ADR-0023](0023-inference-servers.md)).
 - `lib/textmatch` for the echo match (ADR-0010).
 
 ### Internal design
@@ -450,9 +450,10 @@ Component tests use a temp state root, a fake clock and JSONL inputs.
 
 - ADR-0005 planned it. It costs one more LLM pass over the whole
   transcript and can change what people said.
-- Left out of v1: the brain vault agent reads through ASR errors, and the
-  transcript stays the live-pass text. Add it if bench shows that names or terms
-  suffer.
+- Left out of the daemon. The brain vault agent does this for each
+  interaction that it keeps: it writes a clean transcript next to the raw
+  document and the summary
+  ([cleanup value](../investigation/2026-12-24-cleanup-value.md)).
 
 ### Multi-speaker attribution with percentages
 

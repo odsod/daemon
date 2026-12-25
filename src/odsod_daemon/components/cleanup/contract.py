@@ -14,7 +14,6 @@ RawReason = (
         "guard-length",
         "guard-number",
         "guard-overlap",
-        "guard-english",
     ]
     | None
 )

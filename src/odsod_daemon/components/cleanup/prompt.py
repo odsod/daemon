@@ -12,8 +12,8 @@ from odsod_daemon.lib import paths
 ANCHOR = "\n\nOutput only the cleaned transcript."
 
 
-def render(dictation: bool, speech: Speech, glossary: list[str]) -> tuple[str, str]:
-    name = "cleanup-dictation.md" if dictation else "cleanup.md"
+def render(speech: Speech, glossary: list[str]) -> tuple[str, str]:
+    name = "cleanup-dictation.md"
     override = paths.roots().config / "prompts" / name
     path = override if override.exists() else Path(__file__).parent / "prompts" / name
     template = Environment(undefined=StrictUndefined, autoescape=False).from_string(

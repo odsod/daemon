@@ -6,7 +6,7 @@ Proposed
 
 ## Date
 
-2026-11-23
+2026-11-23. Changed 2026-12-25: no LLM for ambient lines.
 
 ## Context
 
@@ -14,8 +14,11 @@ Proposed
   (principle 8): one stretch of speech on one channel, sent to Whisper as
   one request. Short requests keep Swedish and English apart (benchmark
   2026-11: 45% mixed WER on long chunks, 5.3% per utterance).
-- Raw ASR text is never final. An LLM cleans it with the glossary.
-- Dictation and ambient speech share the ASR and cleanup path, but differ:
+- Dictated text goes through an LLM with the glossary. Ambient text does not:
+  the vault agent cleans the interactions that it keeps, with the whole
+  conversation as context
+  ([cleanup value](../investigation/2026-12-24-cleanup-value.md)).
+- Dictation and ambient speech share the path to `text/`, but differ:
   dictation is the owner's whole key hold, in English, and must reach the
   clipboard in 2 s (`dictation` AC-3). Dictation goes first on each host
   (ADR-0002, principle 9).
@@ -78,7 +81,7 @@ Records and fields beyond the seam:
 | `utterances/ambient/` | `utterance` | `vad`: mean speech probability (2 decimals). `cut`: `pause`, `forced`, `mask` (dictation window) or `end-of-audio`                                                                                                     |
 | `coverage/`           | `covered`   | Seam: `channel`, `end`. No utterance of that channel will start before `end`                                                                                                                                           |
 | `asr/<backend>/`      | `asr`       | `channel`, `start`, `end` (copied from the utterance), `ms` (request time), `attempts`, `gate` (dictation: peak speech probability)                                                                                    |
-| `text/`               | `text`      | `raw_reason` (when `raw`): `timeout`, `llm-empty`, `guard-length`, `guard-number`, `guard-overlap`, `guard-english`. `ms`. `prompt` (hash of the rendered prompt). `heard`: the ASR text, only when cleanup changed it |
+| `text/`               | `text`      | `raw_reason` (when `raw`): `timeout`, `llm-empty`, `guard-length`, `guard-number`, `guard-overlap`. `ms`. `prompt` (hash of the rendered prompt). `heard`: the ASR text, only when cleanup changed it. The last two are for dictation only|
 
 - `covered` is written at each utterance (with `end` = the utterance end)
   and at least every 60 s while the channel advances. It has its own
@@ -103,7 +106,7 @@ Records and fields beyond the seam:
 | `state/utterances/{ambient,dictation}/`             | `id`, `channel`, `start`, `end`                | transcription          |
 | `run/status.json`                                   | `mode`, `since`, `audio_start`                 | segmentation           |
 | `config/glossary.yaml`                              | Entries, most important last (ADR-0021)        | transcription, cleanup |
-| `config/prompts/cleanup.md`, `cleanup-dictation.md` | Optional prompt overrides                      | cleanup                |
+| `config/prompts/cleanup-dictation.md`               | Optional prompt override                       | cleanup                |
 | `config/config.json`                                | Section `speech`; `common.inference`           | all                    |
 
 ### Outside dependencies
@@ -147,11 +150,11 @@ components/transcription/
 └── tests/
 components/cleanup/
 ├── __init__.py, contract.py (TextRecord)
-├── filters.py      pure: phantom phrases, glossary echo, fillers, loops
-├── guard.py        pure: length ratio, numbers, word overlap, English words
+├── filters.py      pure: phantom phrases, glossary echo, fillers, loops, line breaks
+├── guard.py        pure: length ratio, numbers, word overlap
 ├── language.py     pure: whisper language field → ISO 639-1 code
 ├── prompt.py       render templates with the glossary
-├── prompts/        cleanup.md, cleanup-dictation.md (jinja2)
+├── prompts/        cleanup-dictation.md (jinja2)
 ├── worker.py       two lanes: dictation and ambient
 └── tests/
 ```
@@ -335,34 +338,40 @@ The worker tells host faults from input faults:
 #### Cleanup
 
 - **Pending:** `asr/<backend>/` input IDs minus `text/` input IDs.
-- **Two lanes**, each with one request in flight: dictation and ambient.
-  Dictation never waits behind an ambient request of this host. Across
-  hosts, a free llama-server slot serves it (ADR-0002, principle 9).
+- **Two lanes:** dictation, with one LLM request in flight, and ambient,
+  which sends no request. A llama-server fault or battery power never holds
+  back the transcript in this step.
+- **Ambient** (owner decision, 2026-12-25): the words stay as whisper wrote
+  them. On four meetings, summaries from raw text had no more serious errors
+  than summaries from cleaned text, and the LLM put in wrong names. Whisper
+  breaks lines inside words ("fruk⏎ost"), and only a new word starts with a
+  space, so `filters.unwrap` removes each break and keeps the spaces. `asr/`
+  keeps the ASR text.
 - **Copy-through:** an `asr` record with outcome `empty`, `expired` or
   `failed` gives a `text` record with the same outcome and empty text.
-- **Filters before the LLM** (no request; outcome `empty`):
+- **Filters, both lanes** (no request; outcome `empty`):
   - text that is only a known phantom phrase (`phantoms`, such as "Tack
     för att du tittade", "Thank you for watching", "and many more"). The
     match compares word tokens, so case and punctuation do not count. The
     default list holds the phrases seen on 2026-11-24..27 with no speech
     behind them;
   - glossary echo: three or more glossary terms in glossary order, and
-    glossary tokens are at least 70% of all tokens (OpenWhispr, Handy).
+    glossary tokens are at least 70% of all tokens (OpenWhispr, Handy);
+  - no word but "uh", "um" or "erm".
 - **Fillers, dictation only:** "uh", "um" and "erm" are dropped before the
   request (`filters.fillers`), so the raw text on a timeout has none
-  either. Text with nothing else left is `empty`. `heard` keeps the ASR
-  text. Parakeet writes fillers that whisper's prompt hid (ADR-0022).
+  either. `heard` keeps the ASR text. Parakeet writes fillers that whisper's
+  prompt hid (ADR-0022).
 - **Loops, both lanes:** whisper repeats a phrase over noise ("We are all
   coming to the same place." five times). `filters.loops` keeps one copy
   of a phrase of 2-8 words with 3 or more back-to-back copies, or of one
   word with 4 or more, and drops a cut-off copy after it. The kept copy
   starts at a sentence start when one is in reach. "no no" and "yeah,
-  yeah, yeah" stay. It runs before the request: an LLM reply without the
-  loop is under half the source and fails the length guard. `heard` keeps
-  the ASR text. On the 2026-12-02 recorder lunch it changed 32 of 599
-  lines. Modelled on stable-ts `remove_repetition` (MIT) and YazSes
+  yeah, yeah" stay. In dictation it runs before the request: an LLM reply
+  without the loop is under half the source and fails the length guard. On
+  the 2026-12-02 recorder lunch it changed 32 of 599 lines. Modelled on stable-ts `remove_repetition` (MIT) and YazSes
   `is_repetition_loop` (Apache-2.0).
-- **Request:** system prompt from `prompts/cleanup.md` (ambient) or
+- **Request, dictation only:** system prompt from
   `prompts/cleanup-dictation.md`, rendered with the glossary and
   `prompt_languages`. The user message wraps the text in
   `<transcript>…</transcript>`, then repeats "Output only the cleaned
@@ -373,7 +382,7 @@ The worker tells host faults from input faults:
   answered; that the text stays in its language; that every sentence and
   the speaker's slang stay; that each sentence gets a capital and end
   punctuation; and that number words and digits keep their form
-  (`live-transcript` AC-4, `dictation` AC-8). Bench and choice: ADR-0023.
+  (`dictation` AC-8). Bench and choice: ADR-0023.
   `temperature = 0`, reasoning off,
   `max_tokens = max(64, 2 · len(text) // 3)`, with `len` in characters
   (about twice the input in tokens).
@@ -383,24 +392,16 @@ The worker tells host faults from input faults:
   - its length is outside 0.5 to 2.0 times the input length;
   - it drops a number of the input;
   - fewer than half of the reply's words are in the input
-    (`guard-overlap`);
-  - in a Swedish line, it drops an English word of 5 or more ASCII letters
-    (in the host list `/usr/share/dict/words`) and keeps no word that
-    contains it, or of 4 or more letters that it contains (`guard-english`). The model translates English terms in
-    Swedish speech ("invoicing" to "fakturering"), and the owner wants them
-    kept. Bench on 718 held-out Swedish lines: 17 kept as raw text, 15 of
-    them translations. No word list on the host: this check is off.
+    (`guard-overlap`).
 - A guard for dropped capitalized words in general stays deferred (owner
   decision, 2026-11-23): it undoes valid fixes in mixed-language text.
-- **Empty reply:** ambient gives outcome `empty` (the prompt asks for
-  empty output on pure hallucination). Dictation passed the presence gate,
-  so an empty reply there gives the raw text with `raw_reason: llm-empty`.
+- **Empty reply:** dictation passed the presence gate, so an empty reply
+  gives the raw text with `raw_reason: llm-empty`.
 - **Dictation time limit:** 1 s (`dictation.cleanup_timeout_ms`). On timeout, or
   with llama-server down, cleanup writes the raw text with `raw: true`
   and `raw_reason: timeout` (ADR-0002, principle 9; `dictation` AC-22).
-  Ambient cleanup waits for the host instead.
-- Prompt override: `config/prompts/cleanup.md` and
-  `config/prompts/cleanup-dictation.md`, as jinja2 templates
+- Prompt override: `config/prompts/cleanup-dictation.md`, as a jinja2
+  template
   ([ADR-0010](0010-contracts-and-runtime.md)).
 
 #### Drain mode (`--once`)
@@ -450,8 +451,8 @@ For a 15 s dictation (`dictation` AC-3, 2 s from release):
 | 500 or read timeout                                                  | Up to 3 attempts, then `failed`                                | none                                                           |
 | Audio of a pending utterance expired                                 | `expired` record, no request                                   | none                                                           |
 | On battery with a loopback whisper or dictation URL                  | No request; work waits                                         | none                                                           |
-| Silence hallucination                                                | Filters or the LLM give `empty`                                | none                                                           |
-| LLM rewrites too much                                                | Guard writes the raw text                                      | none                                                           |
+| Silence hallucination                                                | Filters give `empty`                                           | none                                                           |
+| LLM rewrites too much (dictation)                                    | Guard writes the raw text                                      | none                                                           |
 | Silero model fails to load                                           | Raises; the pipeline exits and systemd restarts it             | none (unit state)                                              |
 | Crash at any point                                                   | Restart rebuilds pending sets from files; one record per input | none                                                           |
 
@@ -551,13 +552,13 @@ checks.
 | Guard: length and number rules fall back to raw                               | AC-3                      |
 | Dictated question: prompt and fake LLM keep it a question                     | `dictation` AC-8          |
 | llama-server slow 2 s: dictation text is raw after the 1 s limit; `raw: true` | `dictation` AC-22         |
-| Dictation lane runs while an ambient cleanup is in flight (order, not time)   | `dictation` AC-4, AC-21   |
+| Dictation cleanup runs while another llama request is in flight               | `dictation` AC-4, AC-21   |
 
 System tests (root `tests/`): capture fake → segmentation → transcription
 → cleanup with fake servers. One utterance gives one `text` record after a
 pipeline kill at any step (`live-transcript` AC-10). System tests run in
 real time with small config values and check order and outcomes, never
-latency. A dictation with another host's ambient cleanup holding one fake
+latency. A dictation with another request holding one fake
 llama slot gets its text before that request ends (`dictation` AC-21,
 order only).
 
@@ -596,12 +597,18 @@ spelling (AC-5), dictation latency (`dictation` AC-3, AC-21).
 - Rejected: the words would still reach `utterances/ambient/` and every
   later reader. Masking at the source keeps them out of all of them.
 
-### Raw text for ambient when llama-server is down
+### LLM cleanup of ambient lines
 
-- Lines would keep coming during an LLM outage.
-- Rejected: raw text has no glossary fixes, and lines would differ by luck
-  of timing. Ambient work waits; only dictation, which the owner waits for,
-  pastes raw text.
+- Until 2026-12-25 each ambient line went through the LLM with the glossary.
+  It fixed punctuation and case in half of the lines and changed words in 7%.
+- Rejected: one line has too little context, so it also put in wrong names.
+  The vault agent corrects a whole conversation better (96 to 99 of 100
+  changes right).
+
+### Replace `heard_as` forms with their terms
+
+- Rejected: 84 of 100 replacements were right. Many forms are common words, so
+  they only work as hints to a model that reads the context.
 
 ### Config keys for the dictation mask timings
 

@@ -79,8 +79,8 @@ runs whisper-server and llama-server.
 ### Cleanup model
 
 - llama-server runs NVIDIA Nemotron 3.5 Bolt E4B (UD-Q4_K_XL, license
-  OpenMDW-1.1) for cleanup. It replaces Qwen3.5-9B Q5_K_M. Interactions no
-  longer use llama-server (ADR-0016), so cleanup is its only job.
+  OpenMDW-1.1) for dictation cleanup, its only job since 2026-12-25 (ADR-0012).
+  It replaces Qwen3.5-9B Q5_K_M.
 - Bench (2026-11-25, scratch study, the GPU to itself, n-gram speculation
   for both, the tagged prompt of ADR-0012 for both rows marked "new"):
 
@@ -189,12 +189,9 @@ WantedBy=odsod-daemon.target
 | whisper | 8178 | `--host 0.0.0.0 --language auto --suppress-nst --convert --inference-path /v1/audio/transcriptions`                                                                                                                                      |
 | llama   | 8179 | `--host 0.0.0.0 --ctx-size 8192 --n-gpu-layers 99 --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0 --reasoning off --parallel 4 --kv-unified --spec-type ngram-simple --spec-ngram-simple-size-n 2 --spec-ngram-simple-size-m 32` |
 
-- `--parallel 4`: at most 3 cleanup requests run at once. The owner
-  dictates on one host at a time, and each host has one ambient lane. The
-  fourth slot is a spare at no cost: with one shared cache, a slot only
-  caps how many requests run at once. A dictation always finds a free
-  slot, so it never waits behind ambient work (llama-server has no
-  priority).
+- `--parallel 4`: dictation needs one slot, and the owner dictates on one host
+  at a time. The other slots are spares at no cost: with one shared cache, a
+  slot only caps how many requests run at once.
 - `--kv-unified` keeps one shared cache for the 4 slots. llama-server
   shares the cache only when the slot count is automatic. With an explicit
   count, each slot gets an equal part.

@@ -155,9 +155,9 @@ Example:
 ### Interaction documents: Markdown, fixed
 
 - The format of ADR-0016 stays: YAML frontmatter, then
-  `[HH:MM:SS] **<name>:** <text> <!-- id:<input>[ spk:<cluster>][ heard: <text>] -->`.
-- Each line is one physical line. `heard` has its whitespace collapsed to
-  single spaces, as `text` has.
+  `[HH:MM:SS] **<name>:** <text> <!-- id:<input>[ spk:<cluster>] -->`.
+  Until 2026-12-25 also `heard: <text>` (ADR-0016).
+- Each line is one physical line.
 - signals unescapes HTML entities in the meeting title where it reads it.
   The title is then the same text in `meeting.title`, `title` and the H1.
 

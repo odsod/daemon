@@ -47,7 +47,7 @@ Accepted. Replaces `config/glossary.txt` in
   runs with no glossary.
 - Whisper gets the terms only, at the prompt tail, as before
   (`glossary_prompt_chars`).
-- Cleanup sends, per utterance, the entries whose `term` or a `heard_as`
+- Dictation cleanup sends, per utterance, the entries whose `term` or a `heard_as`
   form is in the text, as one line each: term, note, misheard forms. They
   are marked as context and spelling hints, not instructions, and the model
   fixes a misheard form only when the context fits.

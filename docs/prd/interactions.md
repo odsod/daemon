@@ -139,9 +139,8 @@ The 5 min cutoff comes from ADR-0005. Other numbers are targets.
 14. **AC-14** One meeting recorded on two hosts gives two documents with the
     same meeting code and overlapping time ranges. _Check: manual._
 15. **AC-15** Each speech line names its utterance, so the owner can play it
-    again (`ambient-recording` AC-21). A line that cleanup changed also
-    holds what speech recognition heard, so an agent can find misheard
-    terms. Both are hidden when the document is rendered. _Check: system
+    again (`ambient-recording` AC-21). The name is hidden when the document is
+    rendered. The line is what speech recognition heard. _Check: system
     test._
 16. **AC-16** In a meeting, the title, the heading and the end of the file
     name come from the meeting title. With no meeting title and no

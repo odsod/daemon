@@ -391,7 +391,7 @@ async def test_end_to_end_from_plug_in_to_transcript(
     # The fixture's real birth time is now; the modified time is the start.
     monkeypatch.setattr(profiles, "birth_time", lambda path: None)
     whisper = inference.ReplayServer([pair("whisper-sv-verbose") for _ in range(30)])
-    llama = inference.ReplayServer([pair("llama-cleanup-ambient") for _ in range(30)])
+    llama = inference.ReplayServer([])
     try:
         configure_end_to_end(temp_root, whisper, llama, SERIAL)
         mount = temp_root.parent / "mount"
