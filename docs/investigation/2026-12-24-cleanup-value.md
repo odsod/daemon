@@ -123,6 +123,24 @@
 
 - Not measured: the summaries written from `D`.
 
+## Clean sentences
+
+- 2026-12-25, version `E`: as `D`, and the agent also drops words with no
+  meaning ("like", "so", "you know", "liksom") and false starts, and repairs
+  grammar. It must keep doubt, conditions and negations. Same two meetings.
+- English meeting: 8,394 words raw, 7,785 in `D`, 7,270 in `E`. The filler
+  words on a fixed list go from 615 to 430 to 192.
+- Far-field recorder: almost no change. Whisper had already left the fillers
+  out.
+- Rule: at least 95 of 100 changed lines have no new error. Helium: 98. A
+  stricter read by the lead agent adds up to 3 lines with lost or doubtful
+  words, so 95 to 98: passed, with little margin.
+- A search of all 584 lines for lost doubt, conditions and negations gave 8
+  lines. In one, "I think" was lost. The others are false starts, repeats or
+  garbled lines.
+- Cost: 31,000 output tokens for the English meeting, 65,000 for the far-field
+  recorder, one run each.
+
 ## Glossary lookup
 
 - Tested as a replacement for the LLM: change each `heard_as` form to its term.
