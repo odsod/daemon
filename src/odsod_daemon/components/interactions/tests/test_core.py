@@ -393,30 +393,16 @@ def test_front_matter_is_plain_yaml():
     assert parse_front_matter(text) == meta
 
 
-def test_document_lines_carry_the_utterance_id_and_what_asr_heard():
-    """PRD interactions AC-15: each speech line names its utterance; a line
-    that cleanup changed also keeps the ASR text, both hidden in Markdown."""
+def test_document_lines_carry_the_utterance_id():
+    """PRD interactions AC-15: each speech line names its utterance, hidden in
+    Markdown."""
     from odsod_daemon.components.interactions.render import transcript
 
     base = {"ts": "2026-11-22T14:00:05.000Z", "at": "2026-11-22T14:00:05.000Z"}
     lines = [
         dict(base, input="sys-a", channel="sys", name="Alice", text="Use Clerk."),
-        dict(
-            base,
-            input="sys-b",
-            channel="sys",
-            name="Bob",
-            text="Yes.",
-            heard="Use\nKlerk\t--\nnow",
-        ),
-        dict(
-            base,
-            input="sys-c",
-            channel="sys",
-            name="Alice",
-            text="One\ntwo",
-            heard=" \n ",
-        ),
+        dict(base, input="sys-b", channel="sys", name="Bob", text="Yes."),
+        dict(base, input="sys-c", channel="sys", name="Alice", text="One\ntwo"),
         dict(
             base,
             channel="note",
@@ -429,9 +415,7 @@ def test_document_lines_carry_the_utterance_id_and_what_asr_heard():
     out = transcript(lines, zone, True).splitlines()
     assert len(out) == 4
     assert out[0] == "[15:00:05] **Alice:** Use Clerk. <!-- id:sys-a -->"
-    assert (
-        out[1] == "[15:00:05] **Bob:** Yes. <!-- id:sys-b heard: Use Klerk - - now -->"
-    )
+    assert out[1] == "[15:00:05] **Bob:** Yes. <!-- id:sys-b -->"
     assert out[2] == "[15:00:05] **Alice:** One two <!-- id:sys-c -->"
     assert out[3] == "[15:00:05] 📝 **Note:** check it"
     assert "<!--" not in transcript(lines, zone)

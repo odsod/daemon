@@ -186,7 +186,9 @@
 - Setup 1 passes the rule on this data. The rule counts harm and not lost
   gains: setup 1 also leaves about 100 stutters, repeats and false starts that
   today's setup removes.
-- No decision yet: these clips are meeting speech, not dictation.
+- These clips are meeting speech, not dictation, so they do not settle it.
+- Owner decision (2026-12-25): dictation keeps the current model and prompt.
+  The test below is not planned.
 
 ## Open
 

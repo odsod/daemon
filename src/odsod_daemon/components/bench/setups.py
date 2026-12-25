@@ -13,7 +13,6 @@ from odsod_daemon.components.bench.contract import CaseKind, ModelRef, SetupMani
 from odsod_daemon.components.install.contract import InstallRecord
 from odsod_daemon.lib import glossary, inference, paths
 
-LIVE_AMBIENT_PROMPT = "cleanup"
 LIVE_DICTATION_PROMPT = "cleanup-dictation"
 
 
@@ -37,7 +36,6 @@ class CleanupSetup(BaseModel):
     llama_url: str | None = None
     model: str
     revision: str | None = None
-    ambient_prompt: str | None = None
     dictation_prompt: str | None = None
     settings: dict[str, Any] = Field(default_factory=dict)
 
@@ -232,20 +230,18 @@ def glossary_sha256(roots: paths.Roots) -> str:
 
 
 def prompt_files(setup: Setup) -> dict[str, str]:
-    """The prompt name of each lane, empty for an ``asr`` setup."""
+    """The prompt name of the dictation lane, empty for an ``asr`` setup."""
     if setup.kind != "pipeline":
         return {}
     cleanup = setup.cleanup
-    ambient = LIVE_AMBIENT_PROMPT
     dictation = LIVE_DICTATION_PROMPT
     if cleanup is not None:
-        ambient = cleanup.ambient_prompt or ambient
         dictation = cleanup.dictation_prompt or dictation
-    return {"ambient": ambient, "dictation": dictation}
+    return {"dictation": dictation}
 
 
 def prompt_sha256(setup: Setup, roots: paths.Roots) -> str | None:
-    """Hash of both prompt files of the setup, or None for ``asr``."""
+    """Hash of the prompt file of the setup, or None for ``asr``."""
     files = prompt_files(setup)
     if not files:
         return None

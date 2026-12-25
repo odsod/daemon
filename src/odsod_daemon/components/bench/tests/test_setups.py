@@ -37,7 +37,7 @@ def test_fingerprint_ignores_name_and_covers_the_rest(bench_root):
         {"cleanup": {"model": "qwen3", "revision": "q8_0"}},
         {"kind": "asr", "cleanup": None},
         {"asr": {"model": "ggml-large-v3-turbo", "settings": {"attempts": 1}}},
-        {"cleanup": {"model": "qwen3", "ambient_prompt": "terse"}},
+        {"cleanup": {"model": "qwen3", "dictation_prompt": "terse"}},
     ],
 )
 def test_fingerprint_changes_with_the_setup(bench_root, change):
@@ -54,7 +54,7 @@ def test_fingerprint_changes_with_glossary_prompt_and_commit(bench_root):
 
     base = setups.manifest(write_setup(bench_root), roots).fingerprint
     (bench_root / "config/prompts").mkdir(parents=True, exist_ok=True)
-    (bench_root / "config/prompts/cleanup.md").write_text("New prompt\n")
+    (bench_root / "config/prompts/cleanup-dictation.md").write_text("New prompt\n")
     assert setups.manifest(write_setup(bench_root), roots).fingerprint != base
 
     base = setups.manifest(write_setup(bench_root), roots).fingerprint

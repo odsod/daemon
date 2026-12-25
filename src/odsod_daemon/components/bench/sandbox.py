@@ -35,7 +35,7 @@ GAP_S = 5
 COMMAND_TIMEOUT_S = 900
 CASE_TIMEOUT_S = 30
 """Seconds per case for one ``--once`` run; the inference host is shared."""
-PROMPTS = {"ambient": "cleanup", "dictation": "cleanup-dictation"}
+PROMPTS = {"dictation": "cleanup-dictation"}
 SPEAKING_KINDS = frozenset({"speaking", "meeting-end"})
 """The browser events that carry the `speaking` state of a meeting."""
 
@@ -210,7 +210,6 @@ def _prompt_sources(setup: setups.Setup) -> dict[str, str | None]:
         return {}
     cleanup = setup.cleanup
     return {
-        "ambient": None if cleanup is None else cleanup.ambient_prompt,
         "dictation": None if cleanup is None else cleanup.dictation_prompt,
     }
 

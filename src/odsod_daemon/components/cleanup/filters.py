@@ -1,4 +1,5 @@
-"""Suppress phantom phrases and glossary echoes; drop fillers and loops."""
+"""Suppress phantom phrases and glossary echoes; drop fillers and loops;
+join whisper's wrapped lines."""
 
 import re
 
@@ -27,6 +28,14 @@ def glossary_echo(text: str, glossary: list[str]) -> bool:
                 cursor = start + len(target)
                 break
     return count >= 3 and covered / len(words) >= 0.7
+
+
+def unwrap(text: str) -> str:
+    """Join whisper's segments into one line.
+
+    A segment that starts a new word starts with a space, so a line break with
+    no space around it is inside a word ("fruk\\nost")."""
+    return " ".join(text.replace("\n", "").split())
 
 
 # English hesitation sounds only. Parakeet writes them; whisper's prompt hid them.

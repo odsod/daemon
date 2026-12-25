@@ -68,7 +68,7 @@ them.
 | `state/install/previous-commit`                                       | install                                                 | control                                                                  |
 | `config/glossary.yaml`                                                | owner                                                   | speech, bench                                                            |
 | `config/people.yaml`                                                  | owner                                                   | diarization, bench                                                       |
-| `speech` config section, prompts `cleanup.md`, `cleanup-dictation.md` | owner (speech owns the schema)                          | speech, bench (sandbox overrides)                                        |
+| `speech` config section, prompt `cleanup-dictation.md`                | owner (speech owns the schema)                          | speech, bench (sandbox overrides)                                        |
 | Keys package-data constants                                           | keys (`contract.py`)                                    | install (`install --system` builds and installs keys)                    |
 | `inference` config section; server unit facts (`servers/contract.py`) | owner (inference owns the schema); inference            | install (renders the server units), control (expects them)               |
 | Keys socket                                                           | keys                                                    | dictation ([ADR-0007](0007-keys-service.md))                             |
@@ -117,7 +117,7 @@ Required fields per stream. `ts` and `kind` are implied.
 | `utterances/dictation/` | `utterance`     | `id`, `channel` (`dic`), `start`, `end`                                                                                                                                      |
 | `coverage/`             | `covered`       | `channel` (`mic`, `sys`), `end`: no utterance of that channel will start before `end`                                                                                        |
 | `asr/<backend>/`        | `asr`           | `input`, `outcome`, `text`, `language` (ISO 639-1), `setup` (fingerprint of model and settings), `ms` (request duration)                                                     |
-| `text/`                 | `text`          | `input`, `outcome`, `channel`, `start`, `end`, `text`, `language`, `raw` (true when cleanup was skipped), `setup` (fingerprint of LLM model, prompt hash and settings), `ms` |
+| `text/`                 | `text`          | `input`, `outcome`, `channel`, `start`, `end`, `text`, `language`, `raw` (true when cleanup was skipped), `setup` (fingerprint of the settings, and for dictation the LLM model and prompt hash), `ms`|
 | `diarization/`          | `diarization`   | `input` (interaction ID), `outcome`, `channel` (`mic`, `sys`), `start`, `end`, `segments`, `clusters`, `setup`, `ms` ([ADR-0028](0028-diarization.md))                       |
 | `interactions/`         | `interaction`   | `id`, `start`, `end`, `outcome` (`ok`, `skipped`, `failed`), `document` (name, when `ok`)                                                                                    |
 | `finished/<source>/`    | `finished`      | `document` (file name), `type` (`transcripts`, `interactions`)                                                                                                               |

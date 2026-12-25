@@ -41,9 +41,10 @@ The name follows the Unix term
   one utterance each, avoid most of that loss (benchmark 2026-11: mixed WER
   45% on long chunks, 5.3% split per utterance, as an upper bound).
 - Local inference runs on one shared GPU host. Whisper-server handles one
-  request at a time, so dictation competes with ambient work. Ambient
-  cleanup from other hosts holds llama-server slots too.
-- Raw ASR output is never final text. It needs LLM cleanup with a glossary.
+  request at a time, so dictation competes with ambient work.
+- Raw ASR output has wrong names and little punctuation. Dictation needs LLM
+  cleanup with a glossary at once. A meeting can wait for the vault agent,
+  which has the whole conversation as context.
 - Recording and dictation need the same audio, cut in different ways.
 - The keys service grabs every physical keyboard. No other process can read key
   events from them, so dictation keys must come from the keys service.
@@ -115,7 +116,7 @@ The name follows the Unix term
      host, so it never waits for an ambient whisper request
      ([ADR-0022](0022-dictation-asr.md)).
    - The inference host runs llama-server with 4 parallel slots, so dictation
-     cleanup never waits behind the ambient cleanup of other hosts
+     cleanup never waits behind another request
      ([ADR-0023](0023-inference-servers.md)).
    - Dictation cleanup has a 1 s limit. After it, dictation uses the raw ASR
      text (owner decision, 2026-11-23).

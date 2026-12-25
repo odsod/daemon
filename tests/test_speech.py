@@ -79,9 +79,7 @@ async def test_speech_pipeline_kill_and_restart(temp_root, boundary):
     whisper = inference.ReplayServer(
         [pair("whisper-sv-verbose", delay_ms=100) for _ in range(20)]
     )
-    llama = inference.ReplayServer(
-        [pair("llama-cleanup-ambient", delay_ms=100) for _ in range(20)]
-    )
+    llama = inference.ReplayServer([])
     process = None
     try:
         configure(temp_root, whisper, llama)
@@ -139,7 +137,7 @@ async def test_speech_pipeline_kill_and_restart(temp_root, boundary):
 async def test_speech_dictation_uses_second_llama_slot(temp_root):
     started = asyncio.Event()
     # The fake uses a thread per request, like the server's slots. Another
-    # host's ambient cleanup holds the first one.
+    # request holds the first one.
     slow = pair("llama-cleanup-ambient")
     release = threading.Event()
 

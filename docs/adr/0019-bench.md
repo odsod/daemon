@@ -109,7 +109,7 @@ The setup manifest, in each result:
 | `config/glossary.yaml`                                             | Entries (ADR-0021)                                                                                           | Setups; glossary measure           |
 | `config/prompts/<name>.md`                                         | A prompt file that a setup names                                                                             | `pipeline` setups                  |
 | `config/config.json`                                               | Sections `bench`, `common` (`host`, `inference`) and `speech` (whole section, as a base for setup overrides) | Setups; case source                |
-| `config/prompts/cleanup.md`, `config/prompts/cleanup-dictation.md` | The live prompt names of speech ([ADR-0012](0012-speech.md))                                                 | Base prompts of a setup            |
+| `config/prompts/cleanup-dictation.md`                              | The live prompt name of speech ([ADR-0012](0012-speech.md))                                                  | Base prompt of a setup             |
 | `state/install/current`                                            | `commit` ([ADR-0006](0006-installation.md))                                                                  | Manifest                           |
 
 - `text/` carries channel and time, so bench never joins with `utterances/`
@@ -232,7 +232,6 @@ A setup in config:
     "llama_url": null,
     "model": "qwen3-30b-a3b",
     "revision": "q4_k_m",
-    "ambient_prompt": null,
     "dictation_prompt": null,
     "settings": {}
   }
@@ -242,9 +241,9 @@ A setup in config:
 - `kind: asr` runs ASR only; `pipeline` runs ASR and cleanup.
 - Null URLs take `common.inference`. A null prompt takes the live prompt of
   speech.
-- `ambient_prompt` replaces `config/prompts/cleanup.md` and
-  `dictation_prompt` replaces `config/prompts/cleanup-dictation.md` in the
-  sandbox. The two names are a read seam of speech (ADR-0010).
+- `dictation_prompt` replaces `config/prompts/cleanup-dictation.md` in the
+  sandbox. The name is a read seam of speech (ADR-0010). Ambient cases have no
+  prompt: cleanup calls no LLM for them (ADR-0012).
 - `settings` override the host's `speech` config section key by key. The
   manifest holds the merged section. The `speech` section and the prompt
   names are a declared read seam of bench (ADR-0010).
@@ -455,7 +454,7 @@ clock, the fake whisper-server and llama-server, and audio fixtures in
 | Sandbox run with the fake servers: one `asr` and one `text` record per case read back; the host root is unchanged | `benchmarking` AC-11             |
 | A case six months old (fake clock) runs in the sandbox at a synthetic time and maps back to its case ID           | `benchmarking` AC-7              |
 | A quality run puts all cases in one sandbox and starts each `--once` command once                                 | `benchmarking` AC-3              |
-| `ambient_prompt` and `dictation_prompt` land in `cleanup.md` and `cleanup-dictation.md` in the sandbox            | `benchmarking` AC-11             |
+| `dictation_prompt` lands in `cleanup-dictation.md` in the sandbox                                                 | `benchmarking` AC-11             |
 | A `--once` command that exits non-zero gives a `failed` result for its case                                       | `benchmarking` AC-9              |
 
 ### Build without hardware

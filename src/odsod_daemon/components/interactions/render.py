@@ -36,15 +36,12 @@ def transcript(lines: list[Record], zone: tzinfo, markdown: bool = False) -> str
 
 
 def comment(line: Record, markdown: bool) -> str:
-    """The utterance ID, its cluster, and what ASR heard if cleanup changed it.
+    """The utterance ID, to find its audio, and its cluster.
 
-    Hidden in rendered Markdown. `--` would end the comment, so it becomes `- -`."""
+    Hidden in rendered Markdown."""
     if not markdown or line["channel"] == "note" or not line.get("input"):
         return ""
     extra = f" spk:{line['cluster']}" if line.get("cluster") else ""
-    heard = " ".join((line.get("heard") or "").split()).replace("--", "- -")
-    if heard:
-        extra += f" heard: {heard}"
     return f" <!-- id:{line['input']}{extra} -->"
 
 

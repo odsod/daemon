@@ -73,9 +73,7 @@ def two_ambient_cases(root: Path) -> list[str]:
 
 def servers(count: int):
     whisper = inference.ReplayServer([pair("whisper-sv-verbose") for _ in range(count)])
-    llama = inference.ReplayServer(
-        [pair("llama-cleanup-ambient") for _ in range(count)]
-    )
+    llama = inference.ReplayServer([])
     return whisper, llama
 
 
@@ -159,8 +157,7 @@ def test_prompts_land_in_the_sandbox(bench_root, monkeypatch):
     )
     two_ambient_cases(bench_root)
     (bench_root / "config/prompts").mkdir()
-    (bench_root / "config/prompts/terse.md").write_text("AMBIENT PROMPT\n")
-    (bench_root / "config/prompts/short.md").write_text("DICTATION PROMPT\n")
+    (bench_root / "config/prompts/terse.md").write_text("DICTATION PROMPT\n")
     seen: dict[str, str] = {}
 
     def capture(target: str, base: Path, **kwargs):
@@ -178,11 +175,11 @@ def test_prompts_land_in_the_sandbox(bench_root, monkeypatch):
                 "name": "prompted",
                 "kind": "pipeline",
                 "asr": {"model": "m", "settings": {"attempts": 1}},
-                "cleanup": {"model": "c", "ambient_prompt": "terse"},
+                "cleanup": {"model": "c", "dictation_prompt": "terse"},
             }
         ),
     )
-    assert seen == {"cleanup.md": "AMBIENT PROMPT\n"}
+    assert seen == {"cleanup-dictation.md": "DICTATION PROMPT\n"}
     assert summary.failed == summary.ran
 
 

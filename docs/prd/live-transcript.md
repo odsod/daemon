@@ -22,7 +22,9 @@
 ## Behavior
 
 - Someone speaks → a line appears in today's transcript within seconds: the
-  time, the source (the owner or the other side) and clean text.
+  time, the source (the owner or the other side) and the text as speech
+  recognition heard it. The vault agent makes the clean transcript of a
+  meeting (owner decision, 2026-12-25).
 - Speech in Swedish or English → text in the language spoken. English
   technical words in Swedish speech stay in English.
 - An English speaker joins or leaves a call → the lines follow the new
@@ -83,8 +85,8 @@ All numbers are proposed targets for the owner to confirm.
    English technical words in Swedish lines stay in English. After a
    change of language in a call, the next utterance in the new language
    comes out in that language. _Check: bench._
-5. **AC-5** Names and terms in the glossary are spelled as in the glossary.
-   _Check: bench._
+5. **AC-5** Speech recognition gets the glossary terms as hints. A line can
+   still hold a misheard name (owner decision, 2026-12-25). _Check: bench._
 6. **AC-6** A phrase that is in both the mic and system audio appears once,
    in at least 95% of cases (target; bench confirms). _Check: bench._
 7. **AC-7** A note or pin from `odsodctl` appears at most 2 s later.

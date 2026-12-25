@@ -43,6 +43,8 @@ Proposed. Amends "Daily transcript: JSONL" and the line fields in
 | ------------------- | ------- | ---------------------------------------------------------- |
 | `mic`, `sys`, `dic` | `heard` | What ASR heard, when cleanup changed the text; else absent |
 
+- Since 2026-12-25 only `dic` lines can have `heard`: ambient text is what
+  whisper wrote ([ADR-0012](0012-speech.md)).
 - `heard` is absent when cleanup kept the text. The `null` fields of
   ADR-0029 (`end`, `lang`, `title`) stay.
 - Days written before this change have no `heard`. `text/` still holds it
@@ -71,4 +73,5 @@ Proposed. Amends "Daily transcript: JSONL" and the line fields in
 - No new daily transcripts reach the vault.
 - The base is the only copy of the daily transcripts. A lost disk loses
   them.
-- `heard` lasts for all speech on the base, not only in interactions.
+- `heard` lasts for all speech on the base, not only in interactions (from
+  2026-12-25: for dictation only).
