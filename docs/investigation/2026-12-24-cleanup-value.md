@@ -96,6 +96,33 @@
 - Not measured: the 80 entries marked unsure, and the mishearings that the agent
   left in.
 
+## Full clean transcript at ingest
+
+- 2026-12-25, version `D`: the ingest agent writes the whole transcript again,
+  line by line. A script checks that each line is there and makes the agent
+  confirm changed numbers and large changes.
+- Two meetings: the English one with a customer, and the far-field recorder.
+- Reason: the corrections list leaves punctuation alone. Only 12 of its 279
+  word fixes were forms that the glossary already had, and one came up in two
+  meetings, so context does more than history.
+- Rule, fixed before the runs: at least 95 of 100 changed lines have no error
+  that the agent put in. Helium marked them from the audio, and the lead agent
+  compared each word change with what Helium heard.
+- Result: 99 of 100. In 9 lines a mishearing from the raw text is still there.
+  More than half of the lines only lost stutters and fillers. About 40 had a
+  word replaced, with the one error among them.
+- Long lines without punctuation: from 130 to 0, and from 4 to 1.
+- Lines with a guess, marked `[?]`: 29 of 376 and 109 of 208. They are not in
+  the sample.
+- Cost in output tokens, one run each:
+
+  | Meeting            | `B`    | `C`    | `D`    |
+  | ------------------ | ------ | ------ | ------ |
+  | English, customer  | 15,000 | 19,000 | 29,000 |
+  | Far-field recorder | 20,000 | 41,000 | 49,000 |
+
+- Not measured: the summaries written from `D`.
+
 ## Glossary lookup
 
 - Tested as a replacement for the LLM: change each `heard_as` form to its term.
