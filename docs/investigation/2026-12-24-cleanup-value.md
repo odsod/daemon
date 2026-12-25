@@ -60,12 +60,41 @@
 
 - Before the audio check, serious errors were 0, 2 and 1. `B` passes the rule
   with both counts, and in all four meetings.
-- `B` has two to three times as many small errors.
+- `B` had two to three times as many small errors here, but not with a second
+  set of judges (see "Corrections at ingest"). Do not rely on it.
 - The source file is 38% smaller without the comments (321 kB to 199 kB). The
   ingest does not get cheaper: about 140,000 new input tokens and 15,000
   output tokens per run in both versions.
 - Decision: the ingest does not need the LLM. The change waits for the owner's
   view of the raw daily transcript.
+
+## Corrections at ingest
+
+- 2026-12-25, version `C`: raw Whisper text, and the ingest agent also writes a
+  list of corrections by utterance ID. A script checks the list and builds a
+  corrected transcript. The agent writes the summary from that.
+- Same four meetings. Four new blind judges compared `A1`, `B` and `C`:
+
+  | Errors, four meetings | A1  | B   | C   |
+  | --------------------- | --- | --- | --- |
+  | Serious               | 2   | 2   | 3   |
+  | Small                 | 5   | 4   | 2   |
+  | Missing facts         | 17  | 10  | 15  |
+
+- Rules, fixed before the runs:
+  - Serious errors no more than the worse of `A1` and `B`: failed, 3 against 2.
+    None of the three comes from a wrong correction. Two are left-out facts, one
+    is a garbled line that `A1` also got wrong.
+  - At most 6 small errors: passed.
+  - 95 of 100 sampled sure corrections right: passed with 96. Helium marked them
+    from the audio, and the lead agent read each mark.
+- Result: mixed. Corrections give a better transcript, not a better summary.
+- Cost: 27,000 output tokens per run against 15,000 for `B`. The far-field
+  recorder took 41,000, with 134 entries.
+- The same `B` pages got 12 small errors from the first judges and 4 from the
+  second. The judges differ more than the versions do.
+- Not measured: the 80 entries marked unsure, and the mishearings that the agent
+  left in.
 
 ## Glossary lookup
 
